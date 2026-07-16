@@ -1,0 +1,18 @@
+@PACKAGE_INIT@
+
+# paramreg is header-only, but it depends on a threads implementation.
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+include("${CMAKE_CURRENT_LIST_DIR}/paramregTargets.cmake")
+
+# Provide the same short alias for the bundled provider that the in-tree build
+# exposes (`paramreg::providers`). Exported targets keep their real name
+# (`paramreg::paramreg_providers`); this makes both spellings work downstream.
+if(TARGET paramreg::paramreg_providers AND NOT TARGET paramreg::providers)
+    # ALIAS requires the aliased imported target to be GLOBAL.
+    set_target_properties(paramreg::paramreg_providers PROPERTIES IMPORTED_GLOBAL TRUE)
+    add_library(paramreg::providers ALIAS paramreg::paramreg_providers)
+endif()
+
+check_required_components(paramreg)

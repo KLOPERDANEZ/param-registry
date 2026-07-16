@@ -1,0 +1,191 @@
+# =============================================================================
+# paramreg — modern, header-only C++17/20 typed runtime parameter registry.
+#
+# This root CMakeLists.txt exposes a header-only INTERFACE target and wires up
+# the optional tests / benchmarks / examples / adapters trees that live on disk.
+#
+# Quick start (consumer):
+#   find_package(paramreg CONFIG REQUIRED)
+#   target_link_libraries(app PRIVATE paramreg::paramreg)
+#
+# Quick start (developer):
+#   cmake -S . -B build -DPARAMREG_BUILD_TESTS=ON
+#   cmake --build build -j
+#   (cd build && ctest --output-on-failure)
+# =============================================================================
+cmake_minimum_required(VERSION 3.16)
+
+project(paramreg
+    VERSION 1.0.0
+    DESCRIPTION "Header-only C++17/20 typed, runtime-updatable parameter registry"
+    HOMEPAGE_URL "https://github.com/paramreg/paramreg"
+    LANGUAGES CXX)
+
+# -----------------------------------------------------------------------------
+# Detect whether we are the top-level project. Used ONLY to default the install
+# rules ON when paramreg is built directly (not as a subproject via
+# add_subdirectory / FetchContent). The dev-target options (tests / examples /
+# adapters / benchmarks) are NOT coupled to this and stay OFF unless explicitly
+# enabled, so a downstream add_subdirectory consumer never builds them.
+# -----------------------------------------------------------------------------
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+    set(PARAMREG_IS_TOP_LEVEL ${PROJECT_IS_TOP_LEVEL})
+else()
+    if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+        set(PARAMREG_IS_TOP_LEVEL ON)
+    else()
+        set(PARAMREG_IS_TOP_LEVEL OFF)
+    endif()
+endif()
+
+# -----------------------------------------------------------------------------
+# C++ standard. Default 17; CI drives 17 and 20 via -DCMAKE_CXX_STANDARD=<n>.
+# We only set the project-wide default when the user has not requested one, so
+# `-DCMAKE_CXX_STANDARD=20` on the command line always wins.
+# -----------------------------------------------------------------------------
+if(NOT DEFINED CMAKE_CXX_STANDARD)
+    set(CMAKE_CXX_STANDARD 17)
+endif()
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# -----------------------------------------------------------------------------
+# Options. The dev-target options are OFF by default and must be enabled
+# explicitly (e.g. -DPARAMREG_BUILD_TESTS=ON), even at the top level. Only
+# PARAMREG_INSTALL defaults to ON when paramreg is the top-level project.
+# -----------------------------------------------------------------------------
+option(PARAMREG_BUILD_TESTS      "Build paramreg tests"      OFF)
+option(PARAMREG_BUILD_BENCHMARKS "Build paramreg benchmarks" OFF)
+option(PARAMREG_BUILD_EXAMPLES   "Build paramreg examples"   OFF)
+option(PARAMREG_BUILD_ADAPTERS   "Build paramreg adapters"   OFF)
+option(PARAMREG_INSTALL          "Generate paramreg install + package config" ${PARAMREG_IS_TOP_LEVEL})
+option(PARAMREG_WERROR           "Treat warnings as errors for paramreg dev targets" OFF)
+
+# -----------------------------------------------------------------------------
+# The header-only INTERFACE library target.
+# -----------------------------------------------------------------------------
+add_library(paramreg INTERFACE)
+add_library(paramreg::paramreg ALIAS paramreg)
+
+target_include_directories(paramreg INTERFACE
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<INSTALL_INTERFACE:include>")
+
+# The library needs at minimum C++17.
+target_compile_features(paramreg INTERFACE cxx_std_17)
+
+# The registry uses std::thread / atomics; consumers must link a threads impl.
+find_package(Threads REQUIRED)
+target_link_libraries(paramreg INTERFACE Threads::Threads)
+
+# -----------------------------------------------------------------------------
+# The bundled in-memory provider ships alongside the core under providers/.
+# It is header-only too; expose it as an OPTIONAL companion INTERFACE target so
+# tests/examples/adapters can pull in <inmemory/InMemoryProvider.hpp> cleanly.
+# It is installed alongside the core headers as well.
+# -----------------------------------------------------------------------------
+add_library(paramreg_providers INTERFACE)
+add_library(paramreg::providers ALIAS paramreg_providers)
+target_link_libraries(paramreg_providers INTERFACE paramreg)
+target_include_directories(paramreg_providers INTERFACE
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/providers>"
+    "$<INSTALL_INTERFACE:include/paramreg_providers>")
+
+# -----------------------------------------------------------------------------
+# Internal-only warning surface for the DEV targets (tests / examples /
+# adapters / benchmarks). This is a separate INTERFACE target that is
+# deliberately NOT part of the public paramreg interface, so downstream
+# consumers of paramreg::paramreg never inherit -Wall/-Werror/etc.
+#
+# -Werror (GNU/Clang) or /WX (MSVC) is only added when PARAMREG_WERROR=ON,
+# which CI turns on. Local dev builds get the warnings but stay non-fatal.
+# -----------------------------------------------------------------------------
+add_library(paramreg_dev_warnings INTERFACE)
+add_library(paramreg::dev_warnings ALIAS paramreg_dev_warnings)
+
+if(MSVC)
+    target_compile_options(paramreg_dev_warnings INTERFACE
+        /W4
+        /permissive-
+        $<$<BOOL:${PARAMREG_WERROR}>:/WX>)
+else()
+    target_compile_options(paramreg_dev_warnings INTERFACE
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Wconversion
+        -Wshadow
+        $<$<BOOL:${PARAMREG_WERROR}>:-Werror>)
+endif()
+
+# =============================================================================
+# Developer targets. Each builds only when its PARAMREG_BUILD_* option is ON;
+# none is coupled to top-level detection, so downstream consumers never build
+# them accidentally.
+# =============================================================================
+
+# --- Tests -------------------------------------------------------------------
+if(PARAMREG_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
+# --- Examples ----------------------------------------------------------------
+if(PARAMREG_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
+
+# --- Adapters ----------------------------------------------------------------
+if(PARAMREG_BUILD_ADAPTERS)
+    add_subdirectory(adapters)
+endif()
+
+# --- Benchmarks --------------------------------------------------------------
+if(PARAMREG_BUILD_BENCHMARKS)
+    add_subdirectory(benchmarks)
+endif()
+
+# =============================================================================
+# Install + packaging. Only when PARAMREG_INSTALL is ON (default: top-level).
+# =============================================================================
+if(PARAMREG_INSTALL)
+    include(GNUInstallDirs)
+    include(CMakePackageConfigHelpers)
+
+    # --- Install the header trees --------------------------------------------
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/paramreg"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+            FILES_MATCHING PATTERN "*.hpp")
+
+    # Bundled provider headers land under include/paramreg_providers/ to match
+    # the INSTALL_INTERFACE include dir declared on paramreg::providers.
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/providers/"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/paramreg_providers"
+            FILES_MATCHING PATTERN "*.hpp")
+
+    # --- Export the targets ---------------------------------------------------
+    install(TARGETS paramreg paramreg_providers
+            EXPORT paramregTargets)
+
+    install(EXPORT paramregTargets
+            FILE paramregTargets.cmake
+            NAMESPACE paramreg::
+            DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/paramreg")
+
+    # --- Generate the package config files ------------------------------------
+    configure_package_config_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/paramregConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/paramregConfig.cmake"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/paramreg")
+
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/paramregConfigVersion.cmake"
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion
+        ARCH_INDEPENDENT)
+
+    install(FILES
+            "${CMAKE_CURRENT_BINARY_DIR}/paramregConfig.cmake"
+            "${CMAKE_CURRENT_BINARY_DIR}/paramregConfigVersion.cmake"
+            DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/paramreg")
+endif()

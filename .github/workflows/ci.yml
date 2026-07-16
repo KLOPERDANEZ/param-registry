@@ -1,0 +1,460 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Primary matrix: {gcc, clang} x {C++17, C++20} x {Debug, Release} on the
+  # latest Ubuntu image. Configures with CMake, builds, and runs ctest with
+  # tests + examples + adapters + benchmarks all enabled. This is the matrix
+  # that wires -Werror through PARAMREG_WERROR so a new warning breaks the build.
+  # ---------------------------------------------------------------------------
+  build-and-test:
+    name: ${{ matrix.compiler }} c++${{ matrix.std }} ${{ matrix.build_type }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [ gcc, clang ]
+        std: [ 17, 20 ]
+        build_type: [ Debug, Release ]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+          if [ "${{ matrix.compiler }}" = "clang" ]; then
+            sudo apt-get install -y clang
+            echo "CC=clang"  >> "$GITHUB_ENV"
+            echo "CXX=clang++" >> "$GITHUB_ENV"
+          else
+            sudo apt-get install -y g++
+            echo "CC=gcc"  >> "$GITHUB_ENV"
+            echo "CXX=g++" >> "$GITHUB_ENV"
+          fi
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DCMAKE_CXX_STANDARD=${{ matrix.std }}
+          -DPARAMREG_WERROR=ON
+          -DPARAMREG_BUILD_TESTS=ON
+          -DPARAMREG_BUILD_EXAMPLES=ON
+          -DPARAMREG_BUILD_ADAPTERS=ON
+          -DPARAMREG_BUILD_BENCHMARKS=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test (ctest)
+        run: ctest --test-dir build --output-on-failure
+
+  # ---------------------------------------------------------------------------
+  # Broad GCC compiler matrix down to the Ubuntu-18.04 floor (gcc-7).
+  #
+  # Old GCC is installed from the ubuntu-toolchain-r/test PPA on the ubuntu-22.04
+  # (jammy) runner, which carries gcc-7 .. gcc-13. gcc-14 is only packaged on the
+  # ubuntu-24.04 runner, so it gets its own image below.
+  #
+  # C++20 support: gcc-7/8 only implement the partial "-std=c++2a" and are not a
+  # realistic C++20 target, so they are pinned to C++17 (the C++20 rows are
+  # excluded). gcc-9 upward accept -std=c++20 (or c++2a) and paramreg's C++20-only
+  # code stays behind __cpp_lib_atomic_shared_ptr, so those rows compile fine even
+  # where the library feature is absent.
+  # ---------------------------------------------------------------------------
+  gcc-matrix:
+    name: gcc-${{ matrix.gcc }} c++${{ matrix.std }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        gcc: [ 7, 8, 9, 10, 11, 12, 13 ]
+        std: [ 17, 20 ]
+        exclude:
+          - { gcc: 7, std: 20 }
+          - { gcc: 8, std: 20 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install gcc-${{ matrix.gcc }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y software-properties-common cmake ninja-build
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          sudo apt-get update
+          sudo apt-get install -y g++-${{ matrix.gcc }}
+          echo "CC=gcc-${{ matrix.gcc }}"  >> "$GITHUB_ENV"
+          echo "CXX=g++-${{ matrix.gcc }}" >> "$GITHUB_ENV"
+
+      - name: Configure + build + test
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=${{ matrix.std }} \
+            -DPARAMREG_WERROR=ON \
+            -DPARAMREG_BUILD_TESTS=ON \
+            -DPARAMREG_BUILD_EXAMPLES=ON \
+            -DPARAMREG_BUILD_ADAPTERS=ON \
+            -DPARAMREG_BUILD_BENCHMARKS=ON
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+  # gcc-14 is packaged on the ubuntu-24.04 image (also reachable via the PPA
+  # there); it is a full C++20 compiler, so both standards are exercised.
+  gcc-14:
+    name: gcc-14 c++${{ matrix.std }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        std: [ 17, 20 ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install gcc-14
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++-14
+          echo "CC=gcc-14"  >> "$GITHUB_ENV"
+          echo "CXX=g++-14" >> "$GITHUB_ENV"
+
+      - name: Configure + build + test
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=${{ matrix.std }} \
+            -DPARAMREG_WERROR=ON \
+            -DPARAMREG_BUILD_TESTS=ON \
+            -DPARAMREG_BUILD_EXAMPLES=ON \
+            -DPARAMREG_BUILD_ADAPTERS=ON \
+            -DPARAMREG_BUILD_BENCHMARKS=ON
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+  # ---------------------------------------------------------------------------
+  # Broad Clang compiler matrix down to the Ubuntu-18.04 floor (clang-6).
+  #
+  # clang-11 .. clang-15 are packaged directly in the ubuntu-22.04 archive.
+  # clang-6 .. clang-10 are installed from apt.llvm.org pinned to their focal
+  # (20.04) repo, which still serves those older toolchains. clang-16 .. clang-19
+  # are installed via the official llvm.org apt script on ubuntu-24.04.
+  #
+  # We split into three images so each apt source only has to serve versions it
+  # actually carries. libc++ is NOT used; every job builds against the runner's
+  # libstdc++ (this is the supported "clang + libstdc++" combination).
+  #
+  # C++20 support: clang-6/7/8/9 predate a usable -std=c++20 / libstdc++ C++20
+  # pairing, so they are restricted to C++17. clang-10+ accept -std=c++20 and the
+  # library's C++20-only code stays behind __cpp_lib_atomic_shared_ptr.
+  # ---------------------------------------------------------------------------
+
+  # clang-6 .. clang-10 from apt.llvm.org (focal repo) on ubuntu-22.04.
+  clang-old:
+    name: clang-${{ matrix.clang }} c++${{ matrix.std }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        clang: [ 6.0, 7, 8, 9, 10 ]
+        std: [ 17, 20 ]
+        exclude:
+          - { clang: 6.0, std: 20 }
+          - { clang: 7, std: 20 }
+          - { clang: 8, std: 20 }
+          - { clang: 9, std: 20 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang-${{ matrix.clang }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build wget gnupg software-properties-common
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
+          # Old clang releases live in the focal (20.04) apt.llvm.org repos.
+          sudo add-apt-repository -y "deb http://apt.llvm.org/focal/ llvm-toolchain-focal-${{ matrix.clang }} main"
+          sudo apt-get update
+          sudo apt-get install -y clang-${{ matrix.clang }}
+          echo "CC=clang-${{ matrix.clang }}"    >> "$GITHUB_ENV"
+          echo "CXX=clang++-${{ matrix.clang }}" >> "$GITHUB_ENV"
+
+      - name: Configure + build + test
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=${{ matrix.std }} \
+            -DPARAMREG_WERROR=ON \
+            -DPARAMREG_BUILD_TESTS=ON \
+            -DPARAMREG_BUILD_EXAMPLES=ON \
+            -DPARAMREG_BUILD_ADAPTERS=ON \
+            -DPARAMREG_BUILD_BENCHMARKS=ON
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+  # clang-11 .. clang-15 straight from the ubuntu-22.04 archive.
+  clang-mid:
+    name: clang-${{ matrix.clang }} c++${{ matrix.std }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        clang: [ 11, 12, 13, 14, 15 ]
+        std: [ 17, 20 ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang-${{ matrix.clang }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang-${{ matrix.clang }}
+          echo "CC=clang-${{ matrix.clang }}"    >> "$GITHUB_ENV"
+          echo "CXX=clang++-${{ matrix.clang }}" >> "$GITHUB_ENV"
+
+      - name: Configure + build + test
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=${{ matrix.std }} \
+            -DPARAMREG_WERROR=ON \
+            -DPARAMREG_BUILD_TESTS=ON \
+            -DPARAMREG_BUILD_EXAMPLES=ON \
+            -DPARAMREG_BUILD_ADAPTERS=ON \
+            -DPARAMREG_BUILD_BENCHMARKS=ON
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+  # clang-16 .. clang-19 via the official llvm.org installer on ubuntu-24.04.
+  clang-new:
+    name: clang-${{ matrix.clang }} c++${{ matrix.std }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        clang: [ 16, 17, 18, 19 ]
+        std: [ 17, 20 ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang-${{ matrix.clang }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build wget lsb-release software-properties-common gnupg
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh ${{ matrix.clang }}
+          echo "CC=clang-${{ matrix.clang }}"    >> "$GITHUB_ENV"
+          echo "CXX=clang++-${{ matrix.clang }}" >> "$GITHUB_ENV"
+
+      - name: Configure + build + test
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=${{ matrix.std }} \
+            -DPARAMREG_WERROR=ON \
+            -DPARAMREG_BUILD_TESTS=ON \
+            -DPARAMREG_BUILD_EXAMPLES=ON \
+            -DPARAMREG_BUILD_ADAPTERS=ON \
+            -DPARAMREG_BUILD_BENCHMARKS=ON
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+  # ---------------------------------------------------------------------------
+  # MSVC (cl.exe) on Windows, both /std:c++17 and /std:c++20. Builds tests +
+  # examples + adapters and runs ctest. Uses the Visual Studio generator so cl
+  # and the Windows CRT/threads come from the runner's installed toolchain.
+  # ---------------------------------------------------------------------------
+  msvc:
+    name: msvc c++${{ matrix.std }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        std: [ 17, 20 ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_CXX_STANDARD=${{ matrix.std }}
+          -DPARAMREG_WERROR=ON
+          -DPARAMREG_BUILD_TESTS=ON
+          -DPARAMREG_BUILD_EXAMPLES=ON
+          -DPARAMREG_BUILD_ADAPTERS=ON
+
+      - name: Build (Release)
+        run: cmake --build build --config Release --parallel
+
+      - name: Test (ctest)
+        run: ctest --test-dir build --build-config Release --output-on-failure
+
+  # ---------------------------------------------------------------------------
+  # Apple Clang on macOS. Exercises the Xcode toolchain against libc++ for both
+  # C++17 and C++20.
+  # ---------------------------------------------------------------------------
+  macos:
+    name: apple-clang c++${{ matrix.std }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        std: [ 17, 20 ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install CMake + Ninja
+        run: brew install cmake ninja
+
+      - name: Configure + build + test
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=${{ matrix.std }} \
+            -DPARAMREG_WERROR=ON \
+            -DPARAMREG_BUILD_TESTS=ON \
+            -DPARAMREG_BUILD_EXAMPLES=ON \
+            -DPARAMREG_BUILD_ADAPTERS=ON \
+            -DPARAMREG_BUILD_BENCHMARKS=ON
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+  # ---------------------------------------------------------------------------
+  # clang-format check: fail if any tracked C++ source is not formatted.
+  # A recent clang-format (18, from the ubuntu-24.04 archive) matches the
+  # .clang-format written for clang-format >= 12.
+  # ---------------------------------------------------------------------------
+  clang-format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang-format
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format-18
+
+      - name: Check formatting
+        run: |
+          files=$(find include providers adapters tests examples benchmarks \
+                    -type f \( -name '*.hpp' -o -name '*.cpp' \))
+          echo "$files"
+          clang-format-18 --dry-run --Werror --style=file $files
+
+  # ---------------------------------------------------------------------------
+  # clang-tidy gate over the shipped headers. Exports a compile_commands.json,
+  # then runs run-clang-tidy with --warnings-as-errors='*' filtered to the
+  # shipped public headers via the .clang-tidy HeaderFilterRegex. Building the
+  # dev targets gives run-clang-tidy the TUs that pull those headers in.
+  # ---------------------------------------------------------------------------
+  clang-tidy:
+    name: clang-tidy
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        std: [ 17, 20 ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang-tidy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang-tidy-18
+
+      - name: Configure (export compile commands)
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          -DCMAKE_CXX_STANDARD=${{ matrix.std }}
+          -DPARAMREG_BUILD_TESTS=ON
+          -DPARAMREG_BUILD_EXAMPLES=ON
+          -DPARAMREG_BUILD_ADAPTERS=ON
+          -DPARAMREG_BUILD_BENCHMARKS=ON
+
+      - name: Run clang-tidy over the shipped headers
+        run: |
+          # run-clang-tidy analyzes every TU in the compile db; the
+          # HeaderFilterRegex ('paramreg/.*\.hpp$') in .clang-tidy scopes the
+          # diagnostics to the shipped public headers, and --warnings-as-errors
+          # makes any surviving diagnostic fail the job.
+          run-clang-tidy-18 \
+            -p build \
+            -clang-tidy-binary clang-tidy-18 \
+            -warnings-as-errors='*' \
+            -quiet
+
+  # ---------------------------------------------------------------------------
+  # Verify the install tree + package config, then build the FetchContent
+  # consumer against the checked-out source to prove find_package / linking the
+  # exported target works downstream.
+  # ---------------------------------------------------------------------------
+  fetchcontent-consumer:
+    name: FetchContent consumer
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        std: [ 17, 20 ]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++
+
+      - name: Build the FetchContent consumer
+        run: >
+          cmake -S packaging/fetchcontent -B build/fetchcontent -G Ninja
+          -DCMAKE_CXX_STANDARD=${{ matrix.std }} &&
+          cmake --build build/fetchcontent --parallel
+
+      - name: Run the consumer via ctest
+        run: ctest --test-dir build/fetchcontent --output-on-failure
+
+  # ---------------------------------------------------------------------------
+  # Prove `find_package(paramreg CONFIG REQUIRED)` works from an installed
+  # (staged) package: install paramreg to a prefix, then configure + build a
+  # tiny consumer that links paramreg::paramreg against that install.
+  # ---------------------------------------------------------------------------
+  install-and-find-package:
+    name: install + find_package
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++
+
+      - name: Configure + install paramreg to a staging prefix
+        run: >
+          cmake -S . -B build/install -G Ninja
+          -DCMAKE_BUILD_TYPE=Release &&
+          cmake --install build/install --prefix "$PWD/build/staged"
+
+      - name: Build the find_package consumer against the staged package
+        # This consumer uses find_package(paramreg CONFIG REQUIRED), so it
+        # actually resolves the installed paramregConfig.cmake /
+        # paramregTargets.cmake from CMAKE_PREFIX_PATH — it does NOT rebuild
+        # paramreg from source. A broken installed package config fails here.
+        run: >
+          cmake -S packaging/findpackage -B build/consumer -G Ninja
+          -DCMAKE_PREFIX_PATH="$PWD/build/staged" &&
+          cmake --build build/consumer --parallel &&
+          ctest --test-dir build/consumer --output-on-failure

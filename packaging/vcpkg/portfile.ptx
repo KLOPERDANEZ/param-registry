@@ -1,0 +1,47 @@
+# =============================================================================
+# portfile.ptx — vcpkg port notes for paramreg (header-only).
+#
+# NOTE ON THE EXTENSION: a real vcpkg port ships this file as `portfile.cmake`.
+# It is named `portfile.ptx` here (per this repo's packaging convention) so it
+# does not get picked up as a buildable CMake file in-tree. To register the port
+# in a vcpkg overlay, copy it to `ports/paramreg/portfile.cmake` alongside a
+# copy of `vcpkg.json`, and fill in REPO / REF / SHA512 for the release.
+#
+# Because paramreg is header-only, the port simply configures the project's own
+# CMake (which installs the headers + the generated package config) and fixes up
+# the resulting layout for vcpkg.
+# =============================================================================
+
+vcpkg_from_github(
+    OUT_SOURCE_PATH SOURCE_PATH
+    REPO paramreg/paramreg
+    REF "v${VERSION}"
+    SHA512 0   # <-- replace with the real tarball SHA512 (vcpkg prints it on first run)
+    HEAD_REF main
+)
+
+vcpkg_cmake_configure(
+    SOURCE_PATH "${SOURCE_PATH}"
+    OPTIONS
+        -DPARAMREG_INSTALL=ON
+        -DPARAMREG_BUILD_TESTS=OFF
+        -DPARAMREG_BUILD_EXAMPLES=OFF
+        -DPARAMREG_BUILD_ADAPTERS=OFF
+        -DPARAMREG_BUILD_BENCHMARKS=OFF
+)
+
+vcpkg_cmake_install()
+
+# The generated package config is installed to lib/cmake/paramreg; move it to
+# share/paramreg per vcpkg conventions and drop the now-empty lib/debug trees.
+vcpkg_cmake_config_fixup(PACKAGE_NAME paramreg CONFIG_PATH lib/cmake/paramreg)
+
+# Header-only: no libraries, and no debug headers.
+file(REMOVE_RECURSE
+    "${CURRENT_PACKAGES_DIR}/debug"
+    "${CURRENT_PACKAGES_DIR}/lib")
+
+# Usage + license.
+file(INSTALL "${CMAKE_CURRENT_LIST_DIR}/usage"
+     DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}")
+vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")

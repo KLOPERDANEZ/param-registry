@@ -1,0 +1,52 @@
+# -----------------------------------------------------------------------------
+# Build output. All build trees live under build/ (see instructions).
+# -----------------------------------------------------------------------------
+/build/
+build/
+*/build/
+cmake-build-*/
+
+# CMake artifacts (in case anyone configures in-source)
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+install_manifest*.txt
+*.cmake.tmp
+_deps/
+
+# Staged install trees
+/build/staged/
+staged/
+
+# Package-manager working dirs
+packaging/conan/build/
+packaging/conan/test_package/build/
+packaging/vcpkg/buildtrees/
+packaging/vcpkg/packages/
+packaging/vcpkg/installed/
+
+# Compiled objects / binaries / libraries
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+*.err
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+compile_commands.json
+.cache/

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "paramreg",
+  "version": "1.0.0",
+  "description": "Header-only C++17/20 library for declarative, typed, runtime-updatable service parameters, decoupled from the data source and wire format.",
+  "homepage": "https://github.com/paramreg/paramreg",
+  "license": "MIT",
+  "supports": "!uwp",
+  "dependencies": [
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    }
+  ]
+}

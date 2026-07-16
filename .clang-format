@@ -1,0 +1,26 @@
+---
+# paramreg C++ style. Requires clang-format >= 12.
+Language:        Cpp
+BasedOnStyle:    Google
+Standard:        c++17
+ColumnLimit:     100
+IndentWidth:     4
+ContinuationIndentWidth: 4
+TabWidth:        4
+UseTab:          Never
+AccessModifierOffset: -4
+NamespaceIndentation: None
+DerivePointerAlignment: false
+PointerAlignment: Left
+AlignAfterOpenBracket: Align
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+BreakBeforeBraces: Attach
+SpacesBeforeTrailingComments: 1
+SortIncludes:    CaseSensitive
+IncludeBlocks:   Regroup
+FixNamespaceComments: true
+IndentPPDirectives: None
+KeepEmptyLinesAtTheStartOfBlocks: false
+...

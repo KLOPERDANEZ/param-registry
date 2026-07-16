@@ -1,0 +1,13 @@
+paramreg provides CMake targets:
+
+    find_package(paramreg CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE paramreg::paramreg)
+
+The bundled in-memory provider is available as:
+
+    target_link_libraries(main PRIVATE paramreg::providers)
+
+Include the umbrella header in your sources:
+
+    #include <paramreg/paramreg.hpp>
+    #include <inmemory/InMemoryProvider.hpp>   // optional bundled provider
