@@ -3,6 +3,7 @@ missingIncludeSystem
 missingInclude
 checkersReport
 cstyleCast
+passedByValue
 functionConst
 functionStatic
 knownConditionTrueFalse:*/tests/*
