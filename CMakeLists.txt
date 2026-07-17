@@ -133,12 +133,19 @@ if(MSVC)
         /W4
         /permissive-
         $<$<BOOL:${PARAMREG_WERROR}>:/WX>)
+    # Dev/test code uses std::getenv etc.; silence MSVC's non-standard "unsafe"
+    # deprecation (C4996) for the dev targets only, never the public interface.
+    target_compile_definitions(paramreg_dev_warnings INTERFACE _CRT_SECURE_NO_WARNINGS)
 else()
     target_compile_options(paramreg_dev_warnings INTERFACE
         -Wall
         -Wextra
         -Wpedantic
         -Wconversion
+        # Clang's -Wconversion implies -Wsign-conversion but GCC's does not; turn
+        # it off so the warning set is equivalent across compilers (matches the
+        # documented "-Wconversion" GCC semantics) and -Werror stays portable.
+        -Wno-sign-conversion
         -Wshadow
         $<$<BOOL:${PARAMREG_WERROR}>:-Werror>)
 endif()

@@ -104,14 +104,18 @@ struct Converter<bool> {
 };
 
 // -------------------- signed integers --------------------
-#define PARAMREG_DEFINE_SIGNED_CONVERTER(TYPE)                                    \
-    template <>                                                                   \
-    struct Converter<TYPE> {                                                      \
-        static TYPE from_string(const std::string& utf8) {                        \
-            return detail::parse_signed<TYPE>(utf8);                              \
-        }                                                                         \
-        static std::string to_string(const TYPE& v) { return std::to_string(v); } \
-        static bool equals(const TYPE& a, const TYPE& b) { return a == b; }       \
+#define PARAMREG_DEFINE_SIGNED_CONVERTER(TYPE)             \
+    template <>                                            \
+    struct Converter<TYPE> {                               \
+        static TYPE from_string(const std::string& utf8) { \
+            return detail::parse_signed<TYPE>(utf8);       \
+        }                                                  \
+        static std::string to_string(const TYPE& v) {      \
+            return std::to_string(v);                      \
+        }                                                  \
+        static bool equals(const TYPE& a, const TYPE& b) { \
+            return a == b;                                 \
+        }                                                  \
     }
 
 PARAMREG_DEFINE_SIGNED_CONVERTER(short);
@@ -121,14 +125,18 @@ PARAMREG_DEFINE_SIGNED_CONVERTER(long long);
 #undef PARAMREG_DEFINE_SIGNED_CONVERTER
 
 // -------------------- unsigned integers --------------------
-#define PARAMREG_DEFINE_UNSIGNED_CONVERTER(TYPE)                                  \
-    template <>                                                                   \
-    struct Converter<TYPE> {                                                      \
-        static TYPE from_string(const std::string& utf8) {                        \
-            return detail::parse_unsigned<TYPE>(utf8);                            \
-        }                                                                         \
-        static std::string to_string(const TYPE& v) { return std::to_string(v); } \
-        static bool equals(const TYPE& a, const TYPE& b) { return a == b; }       \
+#define PARAMREG_DEFINE_UNSIGNED_CONVERTER(TYPE)           \
+    template <>                                            \
+    struct Converter<TYPE> {                               \
+        static TYPE from_string(const std::string& utf8) { \
+            return detail::parse_unsigned<TYPE>(utf8);     \
+        }                                                  \
+        static std::string to_string(const TYPE& v) {      \
+            return std::to_string(v);                      \
+        }                                                  \
+        static bool equals(const TYPE& a, const TYPE& b) { \
+            return a == b;                                 \
+        }                                                  \
     }
 
 PARAMREG_DEFINE_UNSIGNED_CONVERTER(unsigned short);

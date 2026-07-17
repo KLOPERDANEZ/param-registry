@@ -43,7 +43,10 @@ jobs:
           sudo apt-get install -y doxygen
 
       - name: Generate documentation
-        run: doxygen Doxyfile
+        run: |
+          # Doxygen won't create a nested OUTPUT_DIRECTORY itself; make it first.
+          mkdir -p build/doxygen
+          doxygen Doxyfile
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

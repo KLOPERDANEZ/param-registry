@@ -50,7 +50,7 @@ inline void flatten(const detail::Value& v, const std::string& prefix, KeyValues
     switch (v.type) {
         case detail::Type::Object:
             for (const auto& kv : v.object) {
-                flatten(kv.second, join(prefix, kv.first), out);
+                flatten(kv.value, join(prefix, kv.key), out);
             }
             break;
         case detail::Type::Array:

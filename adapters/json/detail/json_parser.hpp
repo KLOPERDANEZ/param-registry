@@ -35,6 +35,14 @@ struct ParseError : std::runtime_error {
 enum class Type { Null, Bool, Number, String, Array, Object };
 
 struct Value {
+    // A single object entry. Declared here (incomplete) and defined out-of-line
+    // below once Value is complete. Using a dedicated aggregate instead of
+    // std::pair<std::string, Value> avoids the pair's C++20 completeness
+    // requirement (operator<=>) that trips clang on this recursive type, while
+    // std::vector<Member> stores entries on the heap so the incomplete Member is
+    // fine (same as std::vector<Value> below).
+    struct Member;
+
     Type type = Type::Null;
     bool boolean = false;
     // Numbers are kept as their original textual form so integers stringify
@@ -43,7 +51,12 @@ struct Value {
     std::string str;
     std::vector<Value> array;
     // Ordered key/value pairs (preserves document order for stable output).
-    std::vector<std::pair<std::string, Value>> object;
+    std::vector<Member> object;
+};
+
+struct Value::Member {
+    std::string key;
+    Value value;
 };
 
 // Default maximum nesting depth for objects/arrays. Deeply nested input is a
@@ -166,7 +179,7 @@ private:
             skip_ws();
             expect(':');
             Value child = parse_value();
-            v.object.emplace_back(std::move(key), std::move(child));
+            v.object.push_back(Value::Member{std::move(key), std::move(child)});
             skip_ws();
             const char c = get();
             if (c == ',') continue;

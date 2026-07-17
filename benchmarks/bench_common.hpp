@@ -149,7 +149,9 @@ void* operator new[](std::size_t n) {
 // pairing. GCC's -Wmismatched-new-delete heuristic can misfire when it inlines a
 // specific sized new/delete pair and then sees the free() here; that pairing is
 // correct by construction, so the diagnostic is suppressed locally.
-#if defined(__GNUC__) && !defined(__clang__)
+// -Wmismatched-new-delete only exists on GCC >= 11; older GCC errors on the
+// unknown pragma option under -Werror=pragmas, so guard on the version.
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 11
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmismatched-new-delete"
 #endif
@@ -161,7 +163,7 @@ void operator delete[](void* p) noexcept {
     if (p) bench::alloc_counters().frees.fetch_add(1, std::memory_order_relaxed);
     std::free(p);
 }
-#if defined(__GNUC__) && !defined(__clang__)
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 11
 #pragma GCC diagnostic pop
 #endif
 // Sized forms forward to the unsized ones so there is a single free site.

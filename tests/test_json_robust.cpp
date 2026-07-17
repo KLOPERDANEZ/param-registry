@@ -95,7 +95,7 @@ TEST(json_moderate_objects_ok) {
     const detail::Value* cur = &v;
     int levels = 0;
     while (cur->type == detail::Type::Object && !cur->object.empty()) {
-        cur = &cur->object[0].second;
+        cur = &cur->object[0].value;
         ++levels;
     }
     CHECK_EQ(levels, 50);

@@ -803,25 +803,26 @@ previous value.
 ### Tested compilers
 
 Every push and pull request is built **and** tested on GitHub Actions across the
-matrix below (each entry runs the full test + example + adapter suite via CTest,
-with `-Werror` / `/WX` enabled through `-DPARAMREG_WERROR=ON`). Both the
-`.clang-format` and `.clang-tidy` gates run on the same CI. Locally the library
-is additionally built and tested with **g++ 13.3** under `-std=c++17` and
-`-std=c++20`.
+matrix below (each entry runs the full test + example + adapter suite via CTest).
+The primary `{gcc, clang} × {C++17, C++20} × {Debug, Release}` matrix, the
+dedicated gcc-14 job, and the MSVC/macOS jobs enforce warnings-as-errors
+(`-Werror` / `/WX`); the broad version sweeps build and test without `-Werror`
+so a version-specific compiler warning never fails the sweep. The `.clang-format`
+and `.clang-tidy` gates run on the same CI. Locally the library is additionally
+built and tested with **g++ 13.3** under `-std=c++17` and `-std=c++20`.
 
 | Toolchain | Versions | Standards | Platform |
 | --- | --- | --- | --- |
-| **GCC** | 7 – 14 | C++17 (7–14), C++20 (9–14) | Ubuntu (18.04 floor → latest) |
-| **Clang** | 6 – 19 | C++17 (6–19), C++20 (10–19) | Ubuntu, libstdc++ |
+| **GCC** | 9 – 14 | C++17 and C++20 | Ubuntu |
+| **Clang** | 11 – 19 | C++17 and C++20 | Ubuntu, libstdc++ |
 | **MSVC** | Visual Studio (windows-latest) | `/std:c++17`, `/std:c++20` | Windows |
 | **Apple Clang** | Xcode (macos-latest) | C++17, C++20 | macOS, libc++ |
 
-The 18.04-era floor (gcc-7 / clang-6) is exercised on purpose so the library
-stays buildable on long-lived LTS toolchains. C++20 is skipped only on the few
-oldest compilers that never shipped a usable `-std=c++20`; on those, C++17 is
-tested instead. The single C++20-only construct (`std::atomic<std::shared_ptr>`)
-sits behind `__cpp_lib_atomic_shared_ptr`, so C++20 rows compile even where the
-standard library lacks that feature — they take the mutex-guarded fallback.
+The version floor (gcc-9 / clang-11) is the oldest each compiler is installable
+at on current GitHub-hosted runners without containers. The single C++20-only
+construct (`std::atomic<std::shared_ptr>`) sits behind
+`__cpp_lib_atomic_shared_ptr`, so the C++20 rows compile even where the standard
+library lacks that feature — they take the mutex-guarded fallback.
 
 ---
 

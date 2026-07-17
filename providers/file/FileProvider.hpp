@@ -55,7 +55,7 @@ inline long long mtime_ns(const std::string& path, bool& exists) {
     // Second resolution is acceptable for polling.
     return static_cast<long long>(st.st_mtime) * 1000000000LL;
 #else
-    struct stat st{};
+    struct stat st {};
     if (::stat(path.c_str(), &st) != 0) {
         exists = false;
         return 0;
