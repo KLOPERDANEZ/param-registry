@@ -35,7 +35,7 @@ set(PARAMREG_SOURCE_DIR "${_default_src}" CACHE PATH "Local paramreg source tree
 if(PARAMREG_FROM_GIT)
     FetchContent_Declare(
         paramreg
-        GIT_REPOSITORY https://github.com/paramreg/paramreg.git
+        GIT_REPOSITORY https://github.com/KLOPERDANEZ/param-registry.git
         GIT_TAG        v1.0.0)
 else()
     # Consume the checkout in this repository directly.

@@ -56,6 +56,14 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Releasing tag '$tag' (version '$version')"
 
+          # Guard: the pushed tag must match the single-source VERSION file, so a
+          # release can never ship a tag that disagrees with the built version.
+          file_version="$(tr -d '[:space:]' < VERSION)"
+          if [ "$file_version" != "$version" ]; then
+            echo "::error::tag '$tag' (version '$version') does not match the VERSION file ('$file_version'). Bump VERSION and CHANGELOG before tagging."
+            exit 1
+          fi
+
       # Extract the CHANGELOG.md section whose heading contains this version.
       # Matches a "## " heading that mentions the bare version (e.g.
       # "## [1.0.0] - 2026-07-17" or "## 1.0.0") and captures every line up to

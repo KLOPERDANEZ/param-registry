@@ -3,7 +3,7 @@
   "name": "paramreg",
   "version": "1.0.0",
   "description": "Header-only C++17/20 library for declarative, typed, runtime-updatable service parameters, decoupled from the data source and wire format.",
-  "homepage": "https://github.com/paramreg/paramreg",
+  "homepage": "https://github.com/KLOPERDANEZ/param-registry",
   "license": "MIT",
   "supports": "!uwp",
   "dependencies": [

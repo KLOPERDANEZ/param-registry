@@ -356,10 +356,14 @@ jobs:
         run: python3 scripts/amalgamate.py --check
 
   # ---------------------------------------------------------------------------
-  # clang-tidy gate over the shipped headers. Exports a compile_commands.json,
-  # then runs run-clang-tidy with --warnings-as-errors='*' filtered to the
-  # shipped public headers via the .clang-tidy HeaderFilterRegex. Building the
-  # dev targets gives run-clang-tidy the TUs that pull those headers in.
+  # clang-tidy gate over the SHIPPED public headers. We lint a tiny aggregator
+  # TU that includes every public header rather than run-clang-tidy over the
+  # whole compile DB: clang-tidy always diagnoses the main source file of a TU
+  # regardless of HeaderFilterRegex, so linting the dev .cpp bodies (tests /
+  # examples / fuzz) would flag test-only patterns (misc-use-internal-linkage,
+  # concurrency-mt-unsafe on setenv, ...) that are irrelevant to the library.
+  # The HeaderFilterRegex ('paramreg/.*\.hpp$') scopes diagnostics to the
+  # shipped headers; --warnings-as-errors makes any surviving one fail the job.
   # ---------------------------------------------------------------------------
   clang-tidy:
     name: clang-tidy
@@ -374,29 +378,22 @@ jobs:
       - name: Install clang-tidy
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang-tidy-18
-
-      - name: Configure (export compile commands)
-        run: >
-          cmake -S . -B build -G Ninja
-          -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-          -DCMAKE_CXX_STANDARD=${{ matrix.std }}
-          -DPARAMREG_BUILD_TESTS=ON
-          -DPARAMREG_BUILD_EXAMPLES=ON
-          -DPARAMREG_BUILD_ADAPTERS=ON
-          -DPARAMREG_BUILD_BENCHMARKS=ON
+          sudo apt-get install -y clang-tidy-18
 
       - name: Run clang-tidy over the shipped headers
         run: |
-          # run-clang-tidy analyzes every TU in the compile db; the
-          # HeaderFilterRegex ('paramreg/.*\.hpp$') in .clang-tidy scopes the
-          # diagnostics to the shipped public headers, and --warnings-as-errors
-          # makes any surviving diagnostic fail the job.
-          run-clang-tidy-18 \
-            -p build \
-            -clang-tidy-binary clang-tidy-18 \
-            -warnings-as-errors='*' \
-            -quiet
+          cat > _tidy_all.cpp <<'EOF'
+          #include <paramreg/paramreg.hpp>
+          #include <paramreg/ext/chrono.hpp>
+          #include <paramreg/ext/containers.hpp>
+          #include <inmemory/InMemoryProvider.hpp>
+          #include <env/EnvProvider.hpp>
+          #include <file/FileProvider.hpp>
+          #include <layered/LayeredProvider.hpp>
+          int main() { return 0; }
+          EOF
+          clang-tidy-18 _tidy_all.cpp --config-file=.clang-tidy --warnings-as-errors='*' \
+            -- -std=c++${{ matrix.std }} -x c++ -Iinclude -Iproviders -pthread
 
   # ---------------------------------------------------------------------------
   # Verify the install tree + package config, then build the FetchContent

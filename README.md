@@ -651,7 +651,7 @@ include(FetchContent)
 
 FetchContent_Declare(
     paramreg
-    GIT_REPOSITORY https://github.com/paramreg/paramreg.git
+    GIT_REPOSITORY https://github.com/KLOPERDANEZ/param-registry.git
     GIT_TAG        v1.0.0)          # pin a tag / commit
 FetchContent_MakeAvailable(paramreg)
 

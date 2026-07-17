@@ -8,8 +8,8 @@ class ParamregConan(ConanFile):
     name = "paramreg"
     version = "1.0.0"
     license = "MIT"
-    url = "https://github.com/paramreg/paramreg"
-    homepage = "https://github.com/paramreg/paramreg"
+    url = "https://github.com/KLOPERDANEZ/param-registry"
+    homepage = "https://github.com/KLOPERDANEZ/param-registry"
     description = (
         "Header-only C++17/20 library for declarative, typed, "
         "runtime-updatable service parameters, decoupled from source and wire format."
