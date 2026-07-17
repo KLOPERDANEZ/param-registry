@@ -1,0 +1,15 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+exec_prefix=${prefix}
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: @PROJECT_NAME@
+Description: @PROJECT_DESCRIPTION@
+URL: @PROJECT_HOMEPAGE_URL@
+Version: @PROJECT_VERSION@
+
+# paramreg is header-only: there is no library to link, so Libs carries no
+# -l<name>. It does use std::thread / atomics, though, so consumers must link a
+# threads implementation. On typical GNU/Clang toolchains that is -pthread,
+# which we surface here (and in Cflags so the flag reaches compilation too).
+Cflags: -I${includedir} -pthread
+Libs: -pthread

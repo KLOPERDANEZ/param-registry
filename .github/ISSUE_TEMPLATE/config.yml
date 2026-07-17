@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question / discussion
+    url: https://github.com/KLOPERDANEZ/param-registry/discussions
+    about: Ask a question or discuss an idea before opening an issue.
+  - name: Security vulnerability (private)
+    url: https://github.com/KLOPERDANEZ/param-registry/security/advisories/new
+    about: Report a vulnerability privately. Do NOT open a public issue.

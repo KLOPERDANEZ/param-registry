@@ -1,0 +1,24 @@
+# CODEOWNERS — default review ownership for paramreg.
+# Order matters: the last matching pattern for a path wins.
+# See https://docs.github.com/articles/about-code-owners
+
+# Default owner for everything in the repository.
+*                       @KLOPERDANEZ
+
+# Core library headers — the format-agnostic, header-only core.
+/include/               @KLOPERDANEZ
+
+# Bundled providers and format adapters.
+/providers/             @KLOPERDANEZ
+/adapters/              @KLOPERDANEZ
+
+# Tests, benchmarks, and fuzz harnesses.
+/tests/                 @KLOPERDANEZ
+/benchmarks/            @KLOPERDANEZ
+/fuzz/                  @KLOPERDANEZ
+
+# Build, packaging, and CI/meta configuration.
+/CMakeLists.txt         @KLOPERDANEZ
+/cmake/                 @KLOPERDANEZ
+/packaging/             @KLOPERDANEZ
+/.github/               @KLOPERDANEZ

@@ -15,10 +15,22 @@
 # =============================================================================
 cmake_minimum_required(VERSION 3.16)
 
+# -----------------------------------------------------------------------------
+# Single-source the version: read it from the top-level VERSION file so it lives
+# in exactly one place (also consumed by packaging + the release workflow).
+# file(STRINGS ... LIMIT_COUNT 1) keeps this CMake 3.16-compatible.
+# -----------------------------------------------------------------------------
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PARAMREG_VERSION_RAW LIMIT_COUNT 1)
+string(STRIP "${PARAMREG_VERSION_RAW}" PARAMREG_VERSION)
+if(NOT PARAMREG_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR
+        "VERSION file must contain a semantic version X.Y.Z (got '${PARAMREG_VERSION}').")
+endif()
+
 project(paramreg
-    VERSION 1.0.0
+    VERSION ${PARAMREG_VERSION}
     DESCRIPTION "Header-only C++17/20 typed, runtime-updatable parameter registry"
-    HOMEPAGE_URL "https://github.com/paramreg/paramreg"
+    HOMEPAGE_URL "https://github.com/KLOPERDANEZ/param-registry"
     LANGUAGES CXX)
 
 # -----------------------------------------------------------------------------
@@ -187,6 +199,24 @@ if(PARAMREG_BUILD_FUZZERS)
     add_subdirectory(fuzz)
 endif()
 
+# --- Optional: local API docs target (Doxygen) -------------------------------
+# OFF by default; only wires a `docs` target when enabled AND Doxygen is found.
+# Never required to build/consume the library. CI publishes the same docs via
+# .github/workflows/docs.yml (using the repo-root Doxyfile directly).
+option(PARAMREG_BUILD_DOCS "Add a Doxygen `docs` target (requires Doxygen)" OFF)
+if(PARAMREG_BUILD_DOCS)
+    find_package(Doxygen)
+    if(DOXYGEN_FOUND)
+        add_custom_target(docs
+            COMMAND ${DOXYGEN_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/Doxyfile"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            COMMENT "Generating API documentation with Doxygen"
+            VERBATIM)
+    else()
+        message(WARNING "PARAMREG_BUILD_DOCS=ON but Doxygen was not found; `docs` target skipped.")
+    endif()
+endif()
+
 # =============================================================================
 # Install + packaging. Only when PARAMREG_INSTALL is ON (default: top-level).
 # =============================================================================
@@ -230,4 +260,15 @@ if(PARAMREG_INSTALL)
             "${CMAKE_CURRENT_BINARY_DIR}/paramregConfig.cmake"
             "${CMAKE_CURRENT_BINARY_DIR}/paramregConfigVersion.cmake"
             DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/paramreg")
+
+    # --- pkg-config (non-CMake consumers) ------------------------------------
+    # Header-only but needs a threads impl; the generated .pc carries the include
+    # dir + -pthread so `pkg-config --cflags --libs paramreg` yields a working
+    # command line.
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/paramreg.pc.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/paramreg.pc"
+        @ONLY)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/paramreg.pc"
+            DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 endif()

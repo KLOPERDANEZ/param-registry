@@ -1,0 +1,26 @@
+# pre-commit hooks for paramreg — https://pre-commit.com
+#
+# Install once:   pre-commit install
+# Run on demand:  pre-commit run --all-files
+#
+# The clang-format hook must use clang-format >= 12 to match .clang-format.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace
+        # Markdown keeps trailing spaces (hard line breaks), matching .editorconfig.
+        args: [--markdown-linebreak-ext=md]
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-yaml
+      - id: check-merge-conflict
+
+  - repo: https://github.com/pre-commit/mirrors-clang-format
+    # Pin a mirror tag whose bundled clang-format is >= 12 (matches .clang-format).
+    rev: v18.1.8
+    hooks:
+      - id: clang-format
+        types_or: [c++, c]
+        files: \.(c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp)$

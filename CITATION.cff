@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using these metadata."
+title: "paramreg"
+abstract: >-
+  Header-only C++17/20 typed, runtime-updatable parameter registry with a
+  lock-free hot read path, format-agnostic providers, and atomic all-or-nothing
+  updates.
+type: software
+authors:
+  - family-names: "Karpunkin"
+    given-names: "Maksim"
+repository-code: "https://github.com/KLOPERDANEZ/param-registry"
+url: "https://github.com/KLOPERDANEZ/param-registry"
+license: MIT
+version: 1.0.0
+date-released: "2026-07-17"
+keywords:
+  - "c++"
+  - "cpp17"
+  - "cpp20"
+  - "header-only"
+  - "configuration"
+  - "parameters"
+  - "lock-free"
+  - "runtime-configuration"

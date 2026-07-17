@@ -1,0 +1,114 @@
+# =============================================================================
+# Release automation.
+#
+# Triggered by pushing a tag matching v* (e.g. v1.0.0). It:
+#   1. extracts the matching section from CHANGELOG.md as the release body,
+#   2. attaches single_include/paramreg/paramreg.hpp as a release asset when
+#      that amalgamated header is present,
+#   3. publishes a GitHub Release for the tag.
+#
+# The version single-source lives in the top-level VERSION file (consumed by
+# CMake); this workflow keys everything off the pushed tag instead, so the two
+# stay decoupled but are expected to agree (tag v1.0.0 <-> VERSION 1.0.0).
+# =============================================================================
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to (re)build a release for, e.g. v1.0.0'
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      # Resolve the tag name and the bare version (tag without a leading "v").
+      - name: Resolve version
+        id: ver
+        run: |
+          tag="${{ inputs.tag }}"
+          if [ -z "$tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+          fi
+          version="${tag#v}"
+          echo "tag=$tag"         >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing tag '$tag' (version '$version')"
+
+      # Extract the CHANGELOG.md section whose heading contains this version.
+      # Matches a "## " heading that mentions the bare version (e.g.
+      # "## [1.0.0] - 2026-07-17" or "## 1.0.0") and captures every line up to
+      # the next "## " heading. Falls back to a generic body if not found.
+      - name: Extract changelog section
+        id: changelog
+        run: |
+          version='${{ steps.ver.outputs.version }}'
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          if [ -f CHANGELOG.md ]; then
+            awk -v ver="$version" '
+              BEGIN { found = 0 }
+              /^## / {
+                if (found) { exit }
+                if (index($0, ver) > 0) { found = 1; next }
+              }
+              found { print }
+            ' CHANGELOG.md > "$notes_file"
+            # Trim leading/trailing blank lines.
+            sed -i -e '/./,$!d' "$notes_file"
+            if [ ! -s "$notes_file" ]; then
+              echo "No CHANGELOG.md section matched version '$version'; using fallback body."
+              printf 'Release %s.\n\nSee CHANGELOG.md for details.\n' \
+                '${{ steps.ver.outputs.tag }}' > "$notes_file"
+            fi
+          else
+            echo "CHANGELOG.md not found; using fallback body."
+            printf 'Release %s.\n' '${{ steps.ver.outputs.tag }}' > "$notes_file"
+          fi
+          echo "notes_file=$notes_file" >> "$GITHUB_OUTPUT"
+          echo "----- release notes -----"
+          cat "$notes_file"
+
+      # Attach the amalgamated single-header only if it exists in the tree.
+      - name: Collect release assets
+        id: assets
+        run: |
+          amalgam="single_include/paramreg/paramreg.hpp"
+          if [ -f "$amalgam" ]; then
+            echo "Found amalgamated header: $amalgam"
+            echo "files=$amalgam" >> "$GITHUB_OUTPUT"
+          else
+            echo "No amalgamated header at $amalgam; publishing without an asset."
+            echo "files=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: ${{ steps.ver.outputs.tag }}
+          body_path: ${{ steps.changelog.outputs.notes_file }}
+          files: ${{ steps.assets.outputs.files }}
+          draft: false
+          prerelease: ${{ contains(steps.ver.outputs.version, '-') }}
+          fail_on_unmatched_files: false

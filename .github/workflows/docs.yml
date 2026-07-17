@@ -1,0 +1,63 @@
+# =============================================================================
+# API documentation: build the Doxygen HTML and publish it to GitHub Pages.
+#
+# paramreg is header-only, so the docs are generated purely from the public
+# headers under include/ (+ providers/ + adapters/) via the repo-root Doxyfile
+# — no compilation is required. On every push to main (and on demand via the
+# Actions tab) this builds the HTML and deploys it to the repository's Pages
+# site at https://kloperdanez.github.io/param-registry/.
+#
+# One-time setup: in the repository Settings > Pages, set "Source" to
+# "GitHub Actions" so this workflow's deploy step is authorized.
+# =============================================================================
+name: Docs
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+# Allow the deploy job to publish to Pages via OIDC.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Never run two Pages deployments at once; let an in-flight deploy finish
+# rather than cancelling it (cancel-in-progress: false).
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Doxygen HTML
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Doxygen
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y doxygen
+
+      - name: Generate documentation
+        run: doxygen Doxyfile
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/doxygen/html
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

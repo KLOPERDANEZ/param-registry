@@ -1,0 +1,113 @@
+# =============================================================================
+# Doxyfile for paramreg — header-only C++17/20 typed runtime parameter registry.
+#
+# Generates HTML API documentation from the public headers only. Run from the
+# repository root:
+#
+#     doxygen Doxyfile
+#
+# Output lands in build/doxygen/html/ (index.html is the entry point). This
+# directory is a build artifact and should stay untracked. CI (.github/
+# workflows/docs.yml) runs exactly this and publishes html/ to GitHub Pages.
+#
+# Tested against Doxygen 1.9.x. Only non-default settings are listed; every
+# other tag keeps its Doxygen default, so this file stays small and readable.
+# =============================================================================
+
+# --- Project identity --------------------------------------------------------
+PROJECT_NAME           = "paramreg"
+PROJECT_NUMBER         = 1.0.0
+PROJECT_BRIEF          = "Header-only C++17/20 typed, runtime-updatable parameter registry"
+
+# --- Input -------------------------------------------------------------------
+# The public API surface: the core headers plus the bundled providers. Adapters
+# are optional, header-only extras and are documented too. Tests, examples,
+# benchmarks, build trees and packaging are intentionally excluded.
+INPUT                  = include \
+                         providers \
+                         adapters \
+                         README.md \
+                         DESIGN.md
+RECURSIVE              = YES
+FILE_PATTERNS          = *.hpp *.h *.md
+EXCLUDE                = build \
+                         tests \
+                         examples \
+                         benchmarks \
+                         fuzz \
+                         packaging
+EXCLUDE_PATTERNS       = */build/* \
+                         */detail/*      # internal impl details, not public API
+# detail/ headers are implementation-only; drop them from the public docs. If
+# you want them included, delete the */detail/* pattern above.
+
+# Use README.md as the landing page of the generated docs.
+USE_MDFILE_AS_MAINPAGE = README.md
+
+# --- Extraction --------------------------------------------------------------
+# EXTRACT_ALL documents entities even without an explicit doc comment, which is
+# the right default for surfacing a full header-only API at once.
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = YES
+EXTRACT_LOCAL_CLASSES  = YES
+HIDE_UNDOC_MEMBERS     = NO
+HIDE_UNDOC_CLASSES     = NO
+
+# Treat the first sentence of a comment (up to the first period) as the brief,
+# JavaDoc-style — matches the /** ... */ comments used across the headers.
+JAVADOC_AUTOBRIEF      = YES
+QT_AUTOBRIEF           = YES
+ALWAYS_DETAILED_SEC    = YES
+
+# --- C++ specifics -----------------------------------------------------------
+BUILTIN_STL_SUPPORT    = YES
+CPP_CLI_SUPPORT        = NO
+SORT_MEMBER_DOCS       = YES
+SORT_BRIEF_DOCS        = YES
+
+# Expand the standard macros used to guard the C++20-only atomic<shared_ptr>
+# path so both branches are visible to the parser.
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = NO
+
+# --- Diagrams ----------------------------------------------------------------
+# Class/collaboration diagrams via the built-in generator (no Graphviz needed,
+# so CI does not have to install `dot`).
+HAVE_DOT               = NO
+CLASS_DIAGRAMS         = YES
+
+# --- Output ------------------------------------------------------------------
+OUTPUT_DIRECTORY       = build/doxygen
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+GENERATE_LATEX         = NO
+GENERATE_TREEVIEW      = YES
+DISABLE_INDEX          = NO
+FULL_SIDEBAR           = NO
+HTML_COLORSTYLE        = LIGHT
+
+# Fold the source into the docs so readers can jump to a header-only definition.
+SOURCE_BROWSER         = YES
+INLINE_SOURCES         = NO
+STRIP_CODE_COMMENTS    = NO
+REFERENCED_BY_RELATION = YES
+REFERENCES_RELATION    = YES
+
+# Strip the repo-root prefix from displayed paths so headers read as
+# <paramreg/registry.hpp> rather than an absolute build path.
+STRIP_FROM_PATH        = .
+STRIP_FROM_INC_PATH    = include providers adapters
+
+# --- Warnings ----------------------------------------------------------------
+# Keep the docs build honest: warn on undocumented parameters / return values
+# and on broken \ref links, but do NOT fail the build on them (EXTRACT_ALL
+# intentionally surfaces undocumented-but-real API). Flip WARN_AS_ERROR to
+# FAIL_ON_WARNINGS once the headers are fully annotated.
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES
+WARN_IF_INCOMPLETE_DOC = YES
+WARN_NO_PARAMDOC       = NO
+WARN_AS_ERROR          = NO

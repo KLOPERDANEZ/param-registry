@@ -3,6 +3,8 @@
 [![CI](https://github.com/KLOPERDANEZ/param-registry/actions/workflows/ci.yml/badge.svg)](https://github.com/KLOPERDANEZ/param-registry/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/KLOPERDANEZ/param-registry/actions/workflows/codeql.yml/badge.svg)](https://github.com/KLOPERDANEZ/param-registry/actions/workflows/codeql.yml)
 [![codecov](https://codecov.io/gh/KLOPERDANEZ/param-registry/branch/main/graph/badge.svg)](https://codecov.io/gh/KLOPERDANEZ/param-registry)
+[![Docs](https://img.shields.io/badge/docs-online-blue)](https://kloperdanez.github.io/param-registry/)
+[![Release](https://img.shields.io/github/v/release/KLOPERDANEZ/param-registry?sort=semver)](https://github.com/KLOPERDANEZ/param-registry/releases/latest)
 
 **Declarative, typed, runtime-updatable service parameters for modern C++ — with a
 lock-free hot read path, fully decoupled from your data source and wire format.**
@@ -711,6 +713,38 @@ rules. See [`packaging/vcpkg/README.md`](packaging/vcpkg/README.md).
 
 ---
 
+### pkg-config
+
+After `cmake --install`, a `paramreg.pc` is installed to `<libdir>/pkgconfig`, so
+non-CMake builds can use `pkg-config --cflags --libs paramreg` (yields
+`-I<includedir> -pthread`).
+
+### Single-header (amalgamation)
+
+For drop-in use without CMake or a package manager, paramreg ships a
+pre-generated **single self-contained header** at
+[`single_include/paramreg/paramreg.hpp`](single_include/paramreg/paramreg.hpp).
+It inlines the entire `include/paramreg/` tree into one file, so you only need
+that one header on your include path:
+
+```sh
+# Copy single_include/paramreg/paramreg.hpp into your project, then:
+g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Isingle_include app.cpp -o app
+```
+
+It is the same public API as the modular headers and builds warning-free under
+`-std=c++17` and `-std=c++20` (threads still required, keep `-pthread`). The
+opt-in extension packs (`<paramreg/ext/chrono.hpp>`,
+`<paramreg/ext/containers.hpp>`) are **not** part of the amalgamation by design;
+use the modular `include/` tree if you need them.
+
+**Regenerating** (after editing anything under `include/paramreg/`):
+
+```sh
+python3 scripts/amalgamate.py            # rewrites single_include/paramreg/paramreg.hpp
+python3 scripts/amalgamate.py --check    # CI-friendly: fails if the committed file is stale
+```
+
 ## Supported types
 
 Built-in `Converter<T>` specializations (`include/paramreg/traits/converter.hpp`):
@@ -773,6 +807,31 @@ oldest compilers that never shipped a usable `-std=c++20`; on those, C++17 is
 tested instead. The single C++20-only construct (`std::atomic<std::shared_ptr>`)
 sits behind `__cpp_lib_atomic_shared_ptr`, so C++20 rows compile even where the
 standard library lacks that feature — they take the mutex-guarded fallback.
+
+---
+
+## Documentation
+
+Full API reference (generated with Doxygen from the public headers) is published
+to GitHub Pages: <https://kloperdanez.github.io/param-registry/>. Build it
+locally with `doxygen Doxyfile`, or `cmake --build build --target docs` after
+configuring with `-DPARAMREG_BUILD_DOCS=ON`. See [`docs/README.md`](docs/README.md).
+
+---
+
+## Contributing
+
+Contributions are welcome! Please read **[CONTRIBUTING.md](CONTRIBUTING.md)** for
+how to build and test (CMake options, CTest, the built-in harness in
+`tests/framework/`), run the sanitizer / coverage / fuzzing workflows, satisfy
+the clang-format / clang-tidy gates, and the pull-request and commit conventions.
+Everyone participating is expected to follow the
+**[Code of Conduct](CODE_OF_CONDUCT.md)** (Contributor Covenant v2.1).
+
+Found a security issue? Please **do not** open a public issue — see
+**[SECURITY.md](SECURITY.md)** and use GitHub private vulnerability reporting.
+The `[Unreleased]` section of the **[CHANGELOG](CHANGELOG.md)** tracks changes
+since the last release.
 
 ---
 

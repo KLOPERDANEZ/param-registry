@@ -352,6 +352,9 @@ jobs:
           echo "$files"
           clang-format-18 --dry-run --Werror --style=file $files
 
+      - name: Check single-header amalgamation is up to date
+        run: python3 scripts/amalgamate.py --check
+
   # ---------------------------------------------------------------------------
   # clang-tidy gate over the shipped headers. Exports a compile_commands.json,
   # then runs run-clang-tidy with --warnings-as-errors='*' filtered to the
