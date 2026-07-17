@@ -4,9 +4,9 @@
 // that accumulates a prefix; group("a").group("b").declare("c", ...) declares
 // the fully-qualified name "a.b.c".
 //
-// Build:
-//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude -Iproviders
-//   examples/02_hierarchical.cpp -o build/ex02 && build/ex02
+// Build (CMake target: example_02_hierarchical), or standalone:
+//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude examples/02_hierarchical.cpp -o ex02
+//   ./ex02
 
 #include <iostream>
 #include <paramreg/paramreg.hpp>

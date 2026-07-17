@@ -5,9 +5,10 @@
 //   - group subscriptions receiving the changed keys under a prefix,
 //   - RAII unsubscribe (destroying/reset()ing the token stops callbacks).
 //
-// Build:
-//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude -Iproviders
-//   examples/04_subscriptions.cpp -o build/ex04 && build/ex04
+// Build (CMake target: example_04_subscriptions), or standalone:
+//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude examples/04_subscriptions.cpp -o
+//   ex04
+//   ./ex04
 
 #include <iostream>
 #include <paramreg/paramreg.hpp>

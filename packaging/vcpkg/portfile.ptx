@@ -14,7 +14,7 @@
 
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
-    REPO paramreg/paramreg
+    REPO KLOPERDANEZ/param-registry
     REF "v${VERSION}"
     SHA512 0   # <-- replace with the real tarball SHA512 (vcpkg prints it on first run)
     HEAD_REF main

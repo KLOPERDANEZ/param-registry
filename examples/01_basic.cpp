@@ -3,9 +3,9 @@
 // Declare parameters of several built-in types with defaults and a validator,
 // then read them via the hot path (get()) and print.
 //
-// Build:
-//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude -Iproviders examples/01_basic.cpp -o
-//   build/ex01 && build/ex01
+// Build (CMake target: example_01_basic), or standalone:
+//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude examples/01_basic.cpp -o ex01
+//   ./ex01
 
 #include <iostream>
 #include <paramreg/paramreg.hpp>

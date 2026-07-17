@@ -4,9 +4,10 @@
 // showing both a partial update (set) and a full snapshot (publishSnapshot),
 // with hot-path reads reflecting the new values without any restart.
 //
-// Build:
+// Build (CMake target: example_03_runtime_update), or standalone:
 //   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude -Iproviders
-//   examples/03_runtime_update.cpp -o build/ex03 && build/ex03
+//   examples/03_runtime_update.cpp -o ex03
+//   ./ex03
 
 #include <inmemory/InMemoryProvider.hpp>
 #include <iostream>

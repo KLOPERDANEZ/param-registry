@@ -7,9 +7,9 @@
 // Shows: implementing start()/stop(), pushing RawUpdates from another thread,
 // and the registry destructor stopping the provider cleanly.
 //
-// Build:
-//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude -Iproviders examples/06_provider.cpp
-//   -o build/ex06 && build/ex06
+// Build (CMake target: example_06_provider), or standalone:
+//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude examples/06_provider.cpp -o ex06
+//   ./ex06
 
 #include <atomic>
 #include <chrono>

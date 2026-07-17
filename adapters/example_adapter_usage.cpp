@@ -12,11 +12,11 @@
 // The core never sees JSON or INI — only key/string pairs. Formats are optional,
 // pluggable adapters.
 //
-// Build (both must compile and run), e.g.:
-//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread
-//       -Iinclude -Iproviders -Iadapters
-//       adapters/example_adapter_usage.cpp -o build/example17 && build/example17
-//   (repeat with -std=c++20)
+// Build (CMake target: example_adapter_usage), or standalone (compiles and runs
+// under both -std=c++17 and -std=c++20):
+//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude -Iproviders -Iadapters
+//   adapters/example_adapter_usage.cpp -o example_adapter_usage
+//   ./example_adapter_usage
 // -----------------------------------------------------------------------------
 
 #include <flat/FlatAdapter.hpp>

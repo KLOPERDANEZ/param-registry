@@ -6,9 +6,9 @@
 // NOT pulled in by <paramreg/paramreg.hpp> — you include them only when needed,
 // and they add support via Converter<T> specializations without touching core.
 //
-//   mkdir -p build
-//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude -Iproviders
-//       examples/07_extra_types.cpp -o build/ex07 && build/ex07
+// Build (CMake target: example_07_extra_types), or standalone:
+//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude examples/07_extra_types.cpp -o ex07
+//   ./ex07
 // -----------------------------------------------------------------------------
 #include <chrono>
 #include <iostream>

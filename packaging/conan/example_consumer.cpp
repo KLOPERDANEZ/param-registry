@@ -1,7 +1,12 @@
 // Usage snippet for a Conan consumer of paramreg.
 //
-// Consumed via `find_package(paramreg CONFIG REQUIRED)` +
-// `target_link_libraries(app PRIVATE paramreg::paramreg)`.
+// Pair this with consumer_conanfile.py in this directory and a CMakeLists.txt
+// that does `find_package(paramreg CONFIG REQUIRED)` +
+// `target_link_libraries(app PRIVATE paramreg::paramreg)`, then build with:
+//   conan install . --build=missing -s compiler.cppstd=17
+//   cmake --preset conan-release
+//   cmake --build --preset conan-release
+//   ./build/Release/app
 #include <iostream>
 #include <paramreg/paramreg.hpp>
 #include <string>

@@ -548,9 +548,11 @@ cmake --build build/dev -j
 (cd build/dev && ctest --output-on-failure)
 ```
 
-The suite (`test_types`, `test_update`, `test_callbacks`, `test_group`,
-`test_provider`, `test_concurrency`, `test_ext_types`) uses the tiny built-in harness in
-`tests/framework/` — no GoogleTest required.
+The suite (`test_types`, `test_update`, `test_callbacks`, `test_callback_errors`,
+`test_group`, `test_metadata`, `test_introspection`, `test_provider`,
+`test_provider_env`, `test_provider_file`, `test_provider_layered`,
+`test_json_robust`, `test_concurrency`, `test_stress`, `test_ext_types`) uses the
+tiny built-in harness in `tests/framework/` — no GoogleTest required.
 
 ### Benchmarks
 
@@ -667,31 +669,44 @@ network-free example consumer lives in
 
 ### Conan (2.x)
 
-`conanfile.txt`:
+Add a consumer `conanfile.py` (the modern Conan 2 idiom):
 
-```ini
-[requires]
-paramreg/1.0.0
+```python
+from conan import ConanFile
+from conan.tools.cmake import cmake_layout
 
-[generators]
-CMakeDeps
-CMakeToolchain
+class AppConan(ConanFile):
+    settings = "os", "compiler", "build_type", "arch"
+    generators = "CMakeToolchain", "CMakeDeps"
+
+    def requirements(self):
+        self.requires("paramreg/1.0.0")
+
+    def layout(self):
+        cmake_layout(self)
 ```
+
+`CMakeLists.txt`:
 
 ```cmake
 find_package(paramreg CONFIG REQUIRED)
 target_link_libraries(app PRIVATE paramreg::paramreg)   # + paramreg::providers if needed
 ```
 
+Build (Conan 2 generates a `CMakePresets` you configure against):
+
 ```sh
-conan install . --output-folder=build --build=missing -s compiler.cppstd=17
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=build/conan_toolchain.cmake
-cmake --build build
+conan install . --build=missing -s compiler.cppstd=17
+cmake --preset conan-release
+cmake --build --preset conan-release
 ```
 
-The recipe (`packaging/conan/conanfile.py`) reuses the project's own CMake install
-rules; being header-only, `package_id()` clears to a single binary id. See
-[`packaging/conan/README.md`](packaging/conan/README.md).
+The preset name follows the build type (`conan-release` here; use
+`-s build_type=Debug` → `conan-debug`). A terse `conanfile.txt` with
+`[requires] paramreg/1.0.0` and `[generators] CMakeDeps CMakeToolchain` also
+works if you prefer it. The recipe (`packaging/conan/conanfile.py`) reuses the
+project's own CMake install rules; being header-only, `package_id()` clears to a
+single binary id. See [`packaging/conan/README.md`](packaging/conan/README.md).
 
 ### vcpkg
 
@@ -838,3 +853,13 @@ since the last release.
 ## License
 
 MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Maksim Karpunkin.
+
+---
+
+## Support
+
+If `paramreg` saves you time, consider supporting its development:
+
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-donate-ffdd00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/kloperdane3)
+
+Or just the plain link: <https://buymeacoffee.com/kloperdane3>

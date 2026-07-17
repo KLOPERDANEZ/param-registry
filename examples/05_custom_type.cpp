@@ -6,9 +6,9 @@
 //
 // Also shows a validator applied to the custom type.
 //
-// Build:
-//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude -Iproviders
-//   examples/05_custom_type.cpp -o build/ex05 && build/ex05
+// Build (CMake target: example_05_custom_type), or standalone:
+//   g++ -std=c++17 -Wall -Wextra -Wpedantic -pthread -Iinclude examples/05_custom_type.cpp -o ex05
+//   ./ex05
 
 #include <iostream>
 #include <paramreg/paramreg.hpp>

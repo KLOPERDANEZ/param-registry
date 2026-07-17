@@ -50,3 +50,7 @@ packaging/vcpkg/installed/
 .DS_Store
 compile_commands.json
 .cache/
+
+# Python bytecode (e.g. from Conan recipes)
+__pycache__/
+*.pyc

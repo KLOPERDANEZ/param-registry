@@ -31,7 +31,9 @@ class ParamregConan(ConanFile):
         # into the export folder so `conan create packaging/conan/conanfile.py`
         # works regardless of the current working directory.
         repo_root = os.path.abspath(os.path.join(self.recipe_folder, "..", ".."))
-        for pattern in ("CMakeLists.txt", "LICENSE*"):
+        # VERSION is read by the root CMakeLists (single-source version), so it
+        # must be exported too or a clean `conan create` FATAL_ERRORs at configure.
+        for pattern in ("CMakeLists.txt", "VERSION", "LICENSE*"):
             copy(self, pattern, src=repo_root, dst=self.export_sources_folder)
         for subdir in ("cmake", "include", "providers"):
             copy(self, "*", src=os.path.join(repo_root, subdir),
