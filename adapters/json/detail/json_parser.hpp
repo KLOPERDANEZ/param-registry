@@ -46,9 +46,21 @@ struct Value {
     std::vector<std::pair<std::string, Value>> object;
 };
 
+// Default maximum nesting depth for objects/arrays. Deeply nested input is a
+// denial-of-service vector: the parser is mutually recursive
+// (parse_value -> parse_object/parse_array -> parse_value) and unbounded
+// recursion overflows the stack. Any document nested deeper than this many
+// aggregate levels is rejected with a ParseError rather than crashing. The
+// default is generous for real config documents while staying well under the
+// native stack budget.
+constexpr std::size_t kDefaultMaxDepth = 200;
+
 class Parser {
 public:
     explicit Parser(const std::string& text) : s_(text) {}
+
+    // `max_depth` bounds the nesting of objects/arrays (see kDefaultMaxDepth).
+    Parser(const std::string& text, std::size_t max_depth) : s_(text), max_depth_(max_depth) {}
 
     Value parse() {
         skip_ws();
@@ -63,6 +75,29 @@ public:
 private:
     const std::string& s_;
     std::size_t i_ = 0;
+    std::size_t max_depth_ = kDefaultMaxDepth;
+    std::size_t depth_ = 0;
+
+    // RAII guard: increments the current nesting depth on entry to a container
+    // and restores it on exit. Throws before the recursive descent proceeds if
+    // the configured limit is exceeded, so the stack never actually grows past
+    // the bound.
+    class DepthGuard {
+    public:
+        explicit DepthGuard(Parser& p) : p_(p) {
+            if (p_.depth_ >= p_.max_depth_) {
+                p_.fail("maximum nesting depth exceeded (" + std::to_string(p_.max_depth_) + ")");
+            }
+            ++p_.depth_;
+        }
+        ~DepthGuard() { --p_.depth_; }
+
+        DepthGuard(const DepthGuard&) = delete;
+        DepthGuard& operator=(const DepthGuard&) = delete;
+
+    private:
+        Parser& p_;
+    };
 
     [[noreturn]] void fail(const std::string& msg) const {
         throw ParseError("json: " + msg + " at offset " + std::to_string(i_));
@@ -115,6 +150,7 @@ private:
     }
 
     Value parse_object() {
+        DepthGuard guard(*this);
         Value v;
         v.type = Type::Object;
         expect('{');
@@ -141,6 +177,7 @@ private:
     }
 
     Value parse_array() {
+        DepthGuard guard(*this);
         Value v;
         v.type = Type::Array;
         expect('[');
@@ -309,6 +346,11 @@ private:
 
 inline Value parse(const std::string& text) {
     return Parser(text).parse();
+}
+
+// Parse with an explicit maximum object/array nesting depth (DoS guard).
+inline Value parse(const std::string& text, std::size_t max_depth) {
+    return Parser(text, max_depth).parse();
 }
 
 } // namespace detail

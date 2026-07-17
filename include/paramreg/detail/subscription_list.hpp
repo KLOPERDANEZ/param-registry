@@ -4,9 +4,11 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -114,13 +116,24 @@ private:
     std::size_t next_id_ = 0;
 };
 
+// Handler receives the changed key (or group-prefix marker) and the
+// exception. Passed by const-ptr so a null handler means "swallow".
+using CallbackErrorHandler = std::function<void(const std::string& key, std::exception_ptr)>;
+
 // Invoke one node's callback with the new value. The user callback runs with NO
 // node lock held, so it may re-enter the registry (including an apply that
 // re-dispatches this same node) without deadlock. An in-flight counter is
 // maintained purely so unsubscribe() can drain in-flight calls from other
 // threads; the dispatching thread is recorded so a reentrant self-unsubscribe
 // can skip that drain.
-inline void dispatch_node(const std::shared_ptr<SubNode>& node, const void* value) {
+//
+// If the user callback throws, the exception is routed to `on_error` (if
+// non-null and non-empty); otherwise it is swallowed. The try/catch wraps ONLY
+// node->invoke, so the active-counter increment/decrement and dispatch_thread
+// save/restore stay outside the try and always run — the drain barrier and
+// reentrancy contract are preserved even when a callback throws.
+inline void dispatch_node(const std::shared_ptr<SubNode>& node, const void* value,
+                          const std::string& key, const CallbackErrorHandler* on_error) {
     if (!node->enabled.load(std::memory_order_acquire)) return;
 
     {
@@ -138,7 +151,20 @@ inline void dispatch_node(const std::shared_ptr<SubNode>& node, const void* valu
     const std::thread::id prev =
         node->dispatch_thread.exchange(std::this_thread::get_id(), std::memory_order_acq_rel);
 
-    if (node->invoke) node->invoke(value);
+    try {
+        if (node->invoke) node->invoke(value);
+    } catch (...) {
+        if (on_error && *on_error) {
+            // A throwing error handler must never escape dispatch: doing so would
+            // break the drain barrier / active-counter epilogue below. The empty
+            // catch is deliberate (last-ditch swallow of a misbehaving handler).
+            try {
+                (*on_error)(key, std::current_exception());
+            } catch (...) { // NOLINT(bugprone-empty-catch)
+            }
+        }
+        // else: swallow. Snapshot already committed by caller; not rolled back.
+    }
 
     node->dispatch_thread.store(prev, std::memory_order_release);
 
@@ -147,6 +173,11 @@ inline void dispatch_node(const std::shared_ptr<SubNode>& node, const void* valu
         --node->active;
         if (node->active == 0) node->drain_cv.notify_all();
     }
+}
+
+// Back-compat overload (no error routing): swallows exceptions.
+inline void dispatch_node(const std::shared_ptr<SubNode>& node, const void* value) {
+    dispatch_node(node, value, std::string(), nullptr);
 }
 
 } // namespace detail

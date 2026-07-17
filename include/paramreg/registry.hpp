@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -55,7 +56,35 @@ public:
     template <class T>
     Parameter<T> declare(std::string name, T default_value, Validator<T> validator = {});
 
+    // Declare with optional metadata (description/unit/validator/bounds).
+    template <class T>
+    Parameter<T> declare(std::string name, T default_value, ParamOptions<T> opts);
+
     Group group(std::string prefix) { return Group(this, std::move(prefix)); }
+
+    // ------------------- introspection -------------------
+    // A read-only view of one declared parameter and its CURRENT value, as
+    // rendered by Converter<T>::to_string. Plain strings only (no template
+    // leakage into the introspection API).
+    struct ParamView {
+        std::string name;
+        std::string value; // Converter::to_string of CURRENT value
+        std::string description;
+        std::string unit;
+    };
+    std::vector<ParamView> list() const;
+    std::unordered_map<std::string, std::string> snapshotValues() const;
+    bool contains(const std::string& name) const;
+    std::optional<std::string> valueOf(const std::string& name) const;
+
+    // ------------------- callback error policy -------------------
+    // Install a handler invoked (with the changed key and the exception) when a
+    // subscriber callback throws during applyRaw dispatch. Default: empty =>
+    // exceptions are swallowed. The handler runs with no node lock held.
+    void setCallbackErrorHandler(detail::CallbackErrorHandler handler) {
+        std::lock_guard<std::mutex> g(write_mtx_);
+        cb_error_handler_ = std::move(handler);
+    }
 
     // ------------------- hot read path -------------------
     // Returns the current snapshot for THIS thread with a lock-free fast path.
@@ -122,6 +151,15 @@ private:
         std::function<bool(const void*, const void*)> equals;
         // User validator applied to the type-erased value; true if valid.
         std::function<bool(const void*)> validate;
+        // Type-erased Converter<T>::to_string of a slot value (for introspection).
+        std::function<std::string(const void*)> to_string;
+        // Static metadata captured at declare time.
+        std::string description; // "" if none
+        std::string unit;        // "" if none
+        bool has_min = false;
+        bool has_max = false;
+        std::string min_str; // Converter<T>::to_string(lo) when has_min
+        std::string max_str; // Converter<T>::to_string(hi) when has_max
         // The declared default value, as a ready-made heap slot.
         std::shared_ptr<const void> default_value;
         std::shared_ptr<detail::SubscriptionList> subs;
@@ -157,6 +195,12 @@ private:
     template <class T>
     Subscription subscribe_param(std::size_t index, std::function<void(const T&)> cb);
 
+    // Shared implementation for both declare() overloads.
+    template <class T>
+    Parameter<T> declare_impl(std::string name, T default_value, Validator<T> validator,
+                              const std::string& description, const std::string& unit, bool has_min,
+                              const std::string& min_str, bool has_max, const std::string& max_str);
+
     // Registry id, index into the per-thread reader cache vector.
     std::uint64_t id_;
 
@@ -174,6 +218,7 @@ private:
     std::vector<ParamMeta> params_; // by index
     std::unordered_map<std::string, std::size_t> by_name_;
     std::vector<std::shared_ptr<IProvider>> providers_;
+    detail::CallbackErrorHandler cb_error_handler_; // default: empty (swallow)
 
     // ---- group subscriptions (own mutex) ----
     std::shared_ptr<detail::SubscriptionList> group_subs_ =
@@ -185,6 +230,22 @@ private:
 
 template <class T>
 Parameter<T> Registry::declare(std::string name, T default_value, Validator<T> validator) {
+    return declare_impl<T>(std::move(name), std::move(default_value), std::move(validator), "", "",
+                           false, "", false, "");
+}
+
+template <class T>
+Parameter<T> Registry::declare(std::string name, T default_value, ParamOptions<T> opts) {
+    return declare_impl<T>(std::move(name), std::move(default_value), std::move(opts.validator),
+                           opts.description, opts.unit, opts.has_min, opts.min_str, opts.has_max,
+                           opts.max_str);
+}
+
+template <class T>
+Parameter<T> Registry::declare_impl(std::string name, T default_value, Validator<T> validator,
+                                    const std::string& description, const std::string& unit,
+                                    bool has_min, const std::string& min_str, bool has_max,
+                                    const std::string& max_str) {
     std::lock_guard<std::mutex> g(write_mtx_);
 
     if (by_name_.count(name)) {
@@ -210,6 +271,15 @@ Parameter<T> Registry::declare(std::string name, T default_value, Validator<T> v
             return validator(*static_cast<const T*>(v));
         };
     }
+    meta.to_string = [](const void* v) -> std::string {
+        return Converter<T>::to_string(*static_cast<const T*>(v));
+    };
+    meta.description = description;
+    meta.unit = unit;
+    meta.has_min = has_min;
+    meta.min_str = min_str;
+    meta.has_max = has_max;
+    meta.max_str = max_str;
     meta.subs = std::make_shared<detail::SubscriptionList>();
 
     // Grow the current snapshot by one slot (append default). This is a rare,
@@ -283,6 +353,7 @@ inline ApplyResult Registry::applyRaw(const RawUpdate& update, ApplyPolicy polic
     struct ChangedParam {
         std::size_t index;
         std::shared_ptr<const void> new_value; // keep alive for callback
+        std::string name;                      // captured under write_mtx_ for dispatch
     };
     std::vector<ChangedParam> changed;
     std::vector<std::string> changed_keys;
@@ -369,7 +440,7 @@ inline ApplyResult Registry::applyRaw(const RawUpdate& update, ApplyPolicy polic
                 continue; // no actual change
             }
             slots[s.index] = s.value;
-            changed.push_back(ChangedParam{s.index, s.value});
+            changed.push_back(ChangedParam{s.index, s.value, meta.name});
             changed_keys.push_back(meta.name);
         }
 
@@ -388,6 +459,14 @@ inline ApplyResult Registry::applyRaw(const RawUpdate& update, ApplyPolicy polic
         result.changed = changed.size();
     } // write_mtx_ released here — callbacks run OUTSIDE the write lock.
 
+    // Copy the callback error handler once (cold path) so its address stays
+    // valid for the whole dispatch and no per-node lock is needed.
+    detail::CallbackErrorHandler err_handler;
+    {
+        std::lock_guard<std::mutex> g(write_mtx_);
+        err_handler = cb_error_handler_;
+    }
+
     // ---- dispatch per-parameter change callbacks ----
     for (const auto& cp : changed) {
         std::shared_ptr<detail::SubscriptionList> subs;
@@ -397,7 +476,7 @@ inline ApplyResult Registry::applyRaw(const RawUpdate& update, ApplyPolicy polic
         }
         auto nodes = subs->collect();
         for (auto& node : nodes) {
-            detail::dispatch_node(node, cp.new_value.get());
+            detail::dispatch_node(node, cp.new_value.get(), cp.name, &err_handler);
         }
     }
 
@@ -419,11 +498,54 @@ inline ApplyResult Registry::applyRaw(const RawUpdate& update, ApplyPolicy polic
             }
             if (under.empty()) continue;
             ChangeSet cs(std::move(under));
-            detail::dispatch_node(node, static_cast<const void*>(&cs));
+            detail::dispatch_node(node, static_cast<const void*>(&cs), prefix, &err_handler);
         }
     }
 
     return result;
+}
+
+// ------------------- introspection definitions -------------------
+// Each takes write_mtx_ and does ONE snapshot read. load_current() under
+// write_mtx_ is safe: write_mtx_ -> current_mtx_ is the same order used inside
+// declare()/applyRaw(), so no new lock inversion is introduced.
+inline std::vector<Registry::ParamView> Registry::list() const {
+    std::vector<ParamView> out;
+    std::lock_guard<std::mutex> g(write_mtx_);
+    auto snap = load_current();
+    out.reserve(params_.size());
+    for (const auto& m : params_) {
+        const void* v = snap->slot(m.index);
+        out.push_back(ParamView{m.name, v ? m.to_string(v) : std::string(), m.description, m.unit});
+    }
+    return out;
+}
+
+inline std::unordered_map<std::string, std::string> Registry::snapshotValues() const {
+    std::unordered_map<std::string, std::string> out;
+    std::lock_guard<std::mutex> g(write_mtx_);
+    auto snap = load_current();
+    out.reserve(params_.size());
+    for (const auto& m : params_) {
+        const void* v = snap->slot(m.index);
+        out.emplace(m.name, v ? m.to_string(v) : std::string());
+    }
+    return out;
+}
+
+inline bool Registry::contains(const std::string& name) const {
+    std::lock_guard<std::mutex> g(write_mtx_);
+    return by_name_.find(name) != by_name_.end();
+}
+
+inline std::optional<std::string> Registry::valueOf(const std::string& name) const {
+    std::lock_guard<std::mutex> g(write_mtx_);
+    const auto it = by_name_.find(name);
+    if (it == by_name_.end()) return std::nullopt;
+    auto snap = load_current();
+    const void* v = snap->slot(it->second);
+    return v ? std::optional<std::string>(params_[it->second].to_string(v))
+             : std::optional<std::string>(std::string());
 }
 
 // Deferred Parameter<T> / Group members (need the full Registry definition).
@@ -441,6 +563,11 @@ Subscription Parameter<T>::subscribe(std::function<void(const T& newValue)> cb) 
 template <class T>
 Parameter<T> Group::declare(std::string name, T default_value, Validator<T> validator) {
     return registry_->declare<T>(qualify(name), std::move(default_value), std::move(validator));
+}
+
+template <class T>
+Parameter<T> Group::declare(std::string name, T default_value, ParamOptions<T> opts) {
+    return registry_->declare<T>(qualify(name), std::move(default_value), std::move(opts));
 }
 
 inline Group Group::group(std::string prefix) {

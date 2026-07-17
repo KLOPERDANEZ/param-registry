@@ -458,3 +458,262 @@ jobs:
           -DCMAKE_PREFIX_PATH="$PWD/build/staged" &&
           cmake --build build/consumer --parallel &&
           ctest --test-dir build/consumer --output-on-failure
+
+  # ---------------------------------------------------------------------------
+  # Fuzz smoke (gcc): build the STANDALONE replay binaries from the fuzz sources
+  # and run each on its seed corpus. Proves the harness compiles under gcc and
+  # the parsers survive the seeds even without a libFuzzer runtime. Fast; runs
+  # on every push/PR.
+  # ---------------------------------------------------------------------------
+  fuzz-smoke:
+    name: fuzz smoke (gcc standalone)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        std: [ 17, 20 ]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_STANDARD=${{ matrix.std }} \
+            -DPARAMREG_BUILD_TESTS=ON \
+            -DPARAMREG_BUILD_ADAPTERS=ON \
+            -DPARAMREG_BUILD_FUZZERS=ON \
+            -DPARAMREG_WERROR=ON
+      - name: Build fuzz targets
+        run: cmake --build build --target
+            paramreg_fuzz_json paramreg_fuzz_utf8
+            paramreg_fuzz_chrono paramreg_fuzz_containers -j
+      - name: Run standalone replay on seed corpora (ctest)
+        run: ctest --test-dir build -R fuzz_smoke --output-on-failure
+
+  # ---------------------------------------------------------------------------
+  # Real libFuzzer run (clang): build coverage-guided fuzzers with
+  # -fsanitize=fuzzer,address and run each target for a short fixed time budget,
+  # seeded from the checked-in corpus. Any crash/UB fails the job. Non-blocking
+  # length so PRs stay fast; extend -max_total_time for nightly if desired.
+  # ---------------------------------------------------------------------------
+  fuzz-libfuzzer:
+    name: libFuzzer (clang)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang
+          echo "CC=clang"   >> "$GITHUB_ENV"
+          echo "CXX=clang++" >> "$GITHUB_ENV"
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_STANDARD=20 \
+            -DPARAMREG_BUILD_FUZZERS=ON
+      - name: Build fuzz targets
+        run: cmake --build build --target
+            paramreg_fuzz_json paramreg_fuzz_utf8
+            paramreg_fuzz_chrono paramreg_fuzz_containers -j
+      - name: Fuzz each target for a short budget
+        run: |
+          set -e
+          for t in json utf8 chrono containers; do
+            echo "::group::fuzz $t"
+            ./build/fuzz/paramreg_fuzz_${t} \
+              -max_total_time=30 -timeout=10 -rss_limit_mb=2048 \
+              fuzz/corpus/${t}
+            echo "::endgroup::"
+          done
+
+  # ---------------------------------------------------------------------------
+  # Sanitizer jobs: AddressSanitizer, UndefinedBehaviorSanitizer, and
+  # ThreadSanitizer. Each configures the dev tree with -DPARAMREG_SANITIZER=<x>
+  # (wired onto the dev-only warning/instrumentation target in the root
+  # CMakeLists) and runs the full ctest suite. The tsan row is where
+  # tests/test_stress.cpp (many concurrent readers + applyRaw writers +
+  # subscribe/unsubscribe churn) earns its keep. ASAN_/UBSAN_/TSAN_OPTIONS make
+  # any detected issue abort the run so ctest fails loudly.
+  # ---------------------------------------------------------------------------
+  sanitizers:
+    name: sanitizer-${{ matrix.sanitizer }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [ address, undefined, thread ]
+    env:
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:strict_string_checks=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang
+
+      - name: Configure
+        env:
+          CC: clang
+          CXX: clang++
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DPARAMREG_SANITIZER=${{ matrix.sanitizer }}
+          -DPARAMREG_BUILD_TESTS=ON
+          -DPARAMREG_BUILD_EXAMPLES=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test (ctest)
+        run: ctest --test-dir build --output-on-failure
+
+  # ---------------------------------------------------------------------------
+  # Coverage: build the dev tree instrumented with gcov (--coverage, wired via
+  # -DPARAMREG_COVERAGE=ON onto the dev-only target), run ctest, aggregate with
+  # lcov, and upload to Codecov. Token-less upload works for a public repo.
+  # ---------------------------------------------------------------------------
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ lcov
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DPARAMREG_COVERAGE=ON
+          -DPARAMREG_BUILD_TESTS=ON
+          -DPARAMREG_BUILD_EXAMPLES=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test (ctest)
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Capture coverage
+        run: |
+          lcov --directory build --capture --output-file coverage.info \
+            --rc lcov_branch_coverage=1 --ignore-errors mismatch,gcov,source
+          # Keep only our first-party headers; drop system + test-harness noise.
+          lcov --remove coverage.info \
+            '/usr/*' '*/tests/*' '*/examples/*' '*/benchmarks/*' \
+            --output-file coverage.info \
+            --rc lcov_branch_coverage=1 --ignore-errors unused
+          lcov --list coverage.info
+
+      - name: Upload to Codecov
+        uses: codecov/codecov-action@v4
+        with:
+          files: coverage.info
+          fail_ci_if_error: false
+          verbose: true
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  # ---------------------------------------------------------------------------
+  # cppcheck static analysis over the shipped headers, providers, and adapters.
+  # Warnings/portability/performance findings are fatal (--error-exitcode=1);
+  # the .cppcheck-suppressions file silences header-only false positives.
+  # ---------------------------------------------------------------------------
+  cppcheck:
+    name: cppcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cppcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cppcheck
+
+      - name: Run cppcheck
+        run: |
+          cppcheck --version
+          cppcheck \
+            --std=c++17 \
+            --enable=warning,portability,performance \
+            --error-exitcode=1 \
+            --inline-suppr \
+            --suppressions-list=.cppcheck-suppressions \
+            --library=std \
+            --check-level=exhaustive \
+            -I include -I providers -I adapters \
+            include/ providers/ adapters/
+
+  # ---------------------------------------------------------------------------
+  # include-what-you-use: best-effort header-hygiene check. IWYU is noisy and
+  # opinionated, so the whole job is non-fatal (continue-on-error) and exists to
+  # surface suggestions in the log, never to block a merge.
+  # ---------------------------------------------------------------------------
+  iwyu:
+    name: include-what-you-use
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install IWYU + toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build iwyu clang
+
+      - name: Configure (export compile commands)
+        env:
+          CC: clang
+          CXX: clang++
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          -DPARAMREG_BUILD_TESTS=ON
+          -DPARAMREG_BUILD_EXAMPLES=ON
+          -DPARAMREG_BUILD_ADAPTERS=ON
+
+      - name: Run include-what-you-use
+        run: |
+          # iwyu_tool drives IWYU over every TU in the compile db. It exits
+          # non-zero whenever it has suggestions, so we never let it fail the
+          # job (the job is continue-on-error anyway) and just print the report.
+          iwyu_tool.py -p build || true
+
+  # ---------------------------------------------------------------------------
+  # MSVC /analyze static analysis on Windows. The MSVC code-analysis pass is
+  # thorough but flags C++ standard-library and template patterns that are out
+  # of our control, so the job is non-fatal (continue-on-error).
+  # ---------------------------------------------------------------------------
+  msvc-analyze:
+    name: msvc /analyze
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_CXX_STANDARD=17
+          -DPARAMREG_BUILD_TESTS=ON
+          -DPARAMREG_BUILD_EXAMPLES=ON
+          -DPARAMREG_BUILD_ADAPTERS=ON
+
+      - name: Build with /analyze
+        run: >
+          cmake --build build --config Debug --parallel
+          -- /p:RunCodeAnalysis=true
+          /p:EnableMicrosoftCodeAnalysis=true

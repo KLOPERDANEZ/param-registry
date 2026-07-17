@@ -20,6 +20,9 @@ public:
     template <class T>
     Parameter<T> declare(std::string name, T default_value, Validator<T> validator = {});
 
+    template <class T>
+    Parameter<T> declare(std::string name, T default_value, ParamOptions<T> opts);
+
     Group group(std::string prefix);
 
     Subscription subscribeGroup(std::string prefix, GroupCallback cb);

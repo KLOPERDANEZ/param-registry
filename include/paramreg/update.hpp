@@ -28,6 +28,21 @@ using UpdateSink = std::function<void(const RawUpdate&)>;
 template <class T>
 using Validator = std::function<bool(const T&)>;
 
+// Optional per-parameter metadata carried at declare time. All fields
+// optional; an empty ParamOptions{} declares exactly as the 3-arg declare().
+template <class T>
+struct ParamOptions {
+    std::string description; // human-readable doc, "" if none
+    std::string unit;        // e.g. "ms", "bytes", "" if none
+    Validator<T> validator;  // same semantics as the 3-arg declare validator
+    // Optional numeric bounds recorded as strings in metadata for
+    // introspection. Set has_min/has_max when using paramreg::range().
+    bool has_min = false;
+    bool has_max = false;
+    std::string min_str; // Converter<T>::to_string(lo) when has_min
+    std::string max_str; // Converter<T>::to_string(hi) when has_max
+};
+
 // Policy for how a batch is applied.
 enum class ApplyPolicy {
     // Apply every key that succeeds; keys that fail conversion/validation keep

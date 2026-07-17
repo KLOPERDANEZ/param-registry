@@ -60,6 +60,19 @@ option(PARAMREG_BUILD_EXAMPLES   "Build paramreg examples"   OFF)
 option(PARAMREG_BUILD_ADAPTERS   "Build paramreg adapters"   OFF)
 option(PARAMREG_INSTALL          "Generate paramreg install + package config" ${PARAMREG_IS_TOP_LEVEL})
 option(PARAMREG_WERROR           "Treat warnings as errors for paramreg dev targets" OFF)
+option(PARAMREG_BUILD_FUZZERS    "Build paramreg fuzz targets" OFF)
+option(PARAMREG_COVERAGE         "Instrument paramreg DEV targets for coverage (gcov/llvm-cov)" OFF)
+
+# PARAMREG_SANITIZER selects a runtime sanitizer for the DEV tree only:
+#   ""(none, default) | address | undefined | thread  (thread drives test_stress).
+set(PARAMREG_SANITIZER "" CACHE STRING
+    "Sanitizer for paramreg DEV targets: ''(none)|address|undefined|thread")
+set_property(CACHE PARAMREG_SANITIZER PROPERTY STRINGS "" address undefined thread)
+if(PARAMREG_SANITIZER AND NOT PARAMREG_SANITIZER MATCHES "^(address|undefined|thread)$")
+    message(FATAL_ERROR
+        "PARAMREG_SANITIZER must be one of '', 'address', 'undefined', 'thread' "
+        "(got '${PARAMREG_SANITIZER}').")
+endif()
 
 # -----------------------------------------------------------------------------
 # The header-only INTERFACE library target.
@@ -118,6 +131,27 @@ else()
         $<$<BOOL:${PARAMREG_WERROR}>:-Werror>)
 endif()
 
+# -----------------------------------------------------------------------------
+# Sanitizer / coverage instrumentation for the DEV targets only. These flags
+# reach both compile and link (INTERFACE link options propagate to every dev
+# target that links paramreg::dev_warnings) and NEVER touch the public paramreg
+# interface. GNU/Clang only; requesting them under MSVC is a no-op warning.
+# -----------------------------------------------------------------------------
+if(NOT MSVC)
+    if(PARAMREG_SANITIZER)
+        target_compile_options(paramreg_dev_warnings INTERFACE
+            -fsanitize=${PARAMREG_SANITIZER} -fno-omit-frame-pointer -g)
+        target_link_options(paramreg_dev_warnings INTERFACE
+            -fsanitize=${PARAMREG_SANITIZER})
+    endif()
+    if(PARAMREG_COVERAGE)
+        target_compile_options(paramreg_dev_warnings INTERFACE --coverage -O0 -g)
+        target_link_options(paramreg_dev_warnings INTERFACE --coverage)
+    endif()
+elseif(PARAMREG_SANITIZER OR PARAMREG_COVERAGE)
+    message(WARNING "PARAMREG_SANITIZER / PARAMREG_COVERAGE are ignored under MSVC.")
+endif()
+
 # =============================================================================
 # Developer targets. Each builds only when its PARAMREG_BUILD_* option is ON;
 # none is coupled to top-level detection, so downstream consumers never build
@@ -143,6 +177,14 @@ endif()
 # --- Benchmarks --------------------------------------------------------------
 if(PARAMREG_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
+endif()
+
+# --- Fuzzers -----------------------------------------------------------------
+# Under Clang with -fsanitize=fuzzer these are real libFuzzer binaries;
+# otherwise they build as standalone corpus-replay binaries (smoke-testable
+# under any compiler). fuzz/CMakeLists.txt wires its own include dirs.
+if(PARAMREG_BUILD_FUZZERS)
+    add_subdirectory(fuzz)
 endif()
 
 # =============================================================================

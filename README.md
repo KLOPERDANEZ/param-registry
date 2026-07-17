@@ -1,5 +1,9 @@
 # paramreg
 
+[![CI](https://github.com/KLOPERDANEZ/param-registry/actions/workflows/ci.yml/badge.svg)](https://github.com/KLOPERDANEZ/param-registry/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/KLOPERDANEZ/param-registry/actions/workflows/codeql.yml/badge.svg)](https://github.com/KLOPERDANEZ/param-registry/actions/workflows/codeql.yml)
+[![codecov](https://codecov.io/gh/KLOPERDANEZ/param-registry/branch/main/graph/badge.svg)](https://codecov.io/gh/KLOPERDANEZ/param-registry)
+
 **Declarative, typed, runtime-updatable service parameters for modern C++ — with a
 lock-free hot read path, fully decoupled from your data source and wire format.**
 
@@ -355,6 +359,55 @@ reg.attach(std::make_shared<PollingProvider>());
 
 ---
 
+## Bundled providers
+
+Beyond the in-memory provider, paramreg ships three header-only providers under
+`providers/` (reachable as `<env/EnvProvider.hpp>`, `<file/FileProvider.hpp>`,
+`<layered/LayeredProvider.hpp>`). All are portable (POSIX + Windows), zero
+external deps, and only feed the cold `applyRaw` write path.
+
+- **EnvProvider** — one-shot: reads a fixed set of declared keys from the
+  environment at `start()` and pushes exactly one `RawUpdate`. Keys map to env
+  var names by a policy (`prefix + uppercase + '.'/'/'->'_'`, default prefix
+  `PARAMREG_`) or a custom mapper. `full=false` (partial) by default so it never
+  stomps params it does not own.
+
+  ```cpp
+  #include <env/EnvProvider.hpp>
+  auto p = std::make_shared<paramreg::EnvProvider>(
+      std::vector<std::string>{"server.port", "server.host"});
+  reg.attach(p);   // reads PARAMREG_SERVER_PORT, PARAMREG_SERVER_HOST
+  ```
+
+- **FileProvider** — loads a file into key/value pairs via an injected
+  `FileParser` (formats stay out of core; default is lenient `KEY=VALUE` with
+  `#` comments). Pushes a full snapshot at `start()` and optionally polls the
+  file's mtime on a background thread, pushing on change. `reload()` forces a
+  re-read (SIGHUP-friendly); the watch thread is joined cleanly in
+  `stop()`/the destructor.
+
+  ```cpp
+  #include <file/FileProvider.hpp>
+  paramreg::FileProvider::Options opts;
+  opts.watch = true;
+  opts.poll_interval = std::chrono::milliseconds(500);
+  auto p = std::make_shared<paramreg::FileProvider>(
+      "config.conf", paramreg::FileProvider::default_parser(), opts);
+  reg.attach(p);
+  ```
+
+- **LayeredProvider** — composes N child providers with precedence (later index
+  overrides earlier) and presents one provider. On any child update it rebuilds
+  a deterministic low→high merge and emits a full snapshot, so high-priority
+  layers always win.
+
+  ```cpp
+  #include <layered/LayeredProvider.hpp>
+  auto p = std::make_shared<paramreg::LayeredProvider>(
+      std::vector<std::shared_ptr<paramreg::IProvider>>{defaults, file, env});
+  reg.attach(p);   // env overrides file overrides defaults
+  ```
+
 ## The adapter model — formats live outside the core
 
 The core (`include/paramreg/**`) only ever speaks raw string key/value pairs. It
@@ -402,6 +455,74 @@ confined to *that adapter's* directory; the core stays pure standard library. Se
 [`adapters/README.md`](adapters/README.md) for worked skeletons.
 
 ---
+
+## Metadata, introspection & safety
+
+### Parameter metadata & range validation
+
+`declare` accepts an optional `ParamOptions<T>` carrying a human-readable
+`description`, a `unit` string, a `validator`, and (for numeric types) recorded
+min/max bounds. An empty `ParamOptions{}` behaves exactly like the 3-argument
+`declare(name, default, validator)`.
+
+```cpp
+paramreg::ParamOptions<int> opts;
+opts.description = "request timeout";
+opts.unit        = "ms";
+auto timeout = reg.declare<int>("timeout", 100, opts);
+
+// inclusive [lo,hi] range validator (also fills min/max for introspection)
+auto level = reg.declare<int>("level", 5, paramreg::rangeOptions<int>(1, 10));
+
+// the bare validator, usable as the 3-arg declare validator
+auto ratio = reg.declare<double>("ratio", 0.5, paramreg::range<double>(0.0, 1.0));
+```
+
+`range<T>(lo, hi)` returns a `Validator<T>` for the inclusive interval;
+`rangeOptions<T>(lo, hi)` additionally pre-renders `min`/`max` for introspection.
+Both overloads are available on `Group::declare`.
+
+### Introspection
+
+The registry can be queried for its declared parameters and their current
+values (rendered via `Converter<T>::to_string`, so the API is plain strings):
+
+```cpp
+for (const auto& p : reg.list()) {
+    // p.name, p.value (current), p.description, p.unit
+}
+std::unordered_map<std::string,std::string> vals = reg.snapshotValues();
+bool has = reg.contains("timeout");
+std::optional<std::string> v = reg.valueOf("timeout");   // nullopt if unknown
+```
+
+These are cold-path, write-lock-guarded reads that take exactly one snapshot;
+the lock-free hot read path (`Parameter<T>::get()`) is unaffected.
+
+### Callback exception policy
+
+If a subscriber callback throws during `applyRaw` dispatch, the published
+snapshot is **not** rolled back and sibling subscribers still fire. By default
+the exception is swallowed; install a handler to observe it:
+
+```cpp
+reg.setCallbackErrorHandler([](const std::string& key, std::exception_ptr ep) {
+    try { if (ep) std::rethrow_exception(ep); }
+    catch (const std::exception& e) { log("callback for " + key + " threw: " + e.what()); }
+});
+```
+
+The handler receives the changed key (or the group prefix for a group
+subscription) and a rethrowable `std::exception_ptr`, runs with no node lock
+held, and a handler that itself throws is contained.
+
+### JSON parser depth guard (DoS hardening)
+
+The vendored JSON parser (`adapters/json/detail/`) is recursive-descent. To stop
+a maliciously deep document from overflowing the native stack, it enforces a
+configurable maximum nesting depth (default 200); documents nested deeper are
+rejected with a `ParseError` (never a crash), and accepted valid JSON is
+unchanged. `parse(text, maxDepth)` overrides the limit.
 
 ## Building & running
 
@@ -464,6 +585,36 @@ calls perform **0** `operator new` / `operator delete` calls (the benchmark
 confirming the lock-free read path.
 
 ---
+
+### Sanitizers, coverage & fuzzing
+
+CI enforces clean AddressSanitizer / UndefinedBehaviorSanitizer /
+ThreadSanitizer runs, gcov coverage, and (opt-in) libFuzzer targets. All are
+driven from CMake options wired onto the **dev-only** targets, so the public
+`paramreg::paramreg` interface never inherits any of these flags.
+
+```sh
+# Sanitizers: PARAMREG_SANITIZER = address | undefined | thread (empty = off).
+# The thread build specifically exercises tests/test_stress.cpp.
+cmake -S . -B build/tsan -DPARAMREG_SANITIZER=thread -DPARAMREG_BUILD_TESTS=ON
+cmake --build build/tsan -j && ctest --test-dir build/tsan --output-on-failure
+
+# Coverage (gcov + lcov):
+cmake -S . -B build/cov -DPARAMREG_COVERAGE=ON -DPARAMREG_BUILD_TESTS=ON
+cmake --build build/cov -j && ctest --test-dir build/cov
+
+# Fuzzers (OFF by default). Under Clang with -fsanitize=fuzzer these are real
+# libFuzzer binaries; under any other compiler the same sources build as
+# standalone corpus-replay binaries, smoke-tested by ctest (-R fuzz_smoke).
+cmake -S . -B build/fuzz -DPARAMREG_BUILD_FUZZERS=ON -DCMAKE_CXX_COMPILER=clang++
+cmake --build build/fuzz -j
+./build/fuzz/fuzz/paramreg_fuzz_json -max_total_time=60 fuzz/corpus/json
+```
+
+`test_stress` (many concurrent readers + `applyRaw` writers + subscribe/
+unsubscribe churn, including a callback that unsubscribes itself) is the primary
+ThreadSanitizer target and is data-race clean under TSan/ASan/UBSan in both
+C++17 and C++20.
 
 ## Integration
 

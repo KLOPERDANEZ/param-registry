@@ -1,0 +1,38 @@
+# =============================================================================
+# cppcheck suppressions for paramreg.
+#
+# Referenced by the CI "cppcheck" job via --suppressions-list. Each entry
+# silences a diagnostic that is either a cppcheck false positive on a
+# header-only, template-heavy, type-erased library, or a finding that fights a
+# deliberate design decision. Real warnings/portability/performance issues are
+# still fatal (--error-exitcode=1).
+# =============================================================================
+
+# cppcheck cannot see every instantiation of a header-only template library, so
+# it flags public API and template members that ARE used by downstream
+# consumers as "never used". These are noise for a header-only library.
+unusedFunction
+
+# Missing system/third-party include bodies are expected: we intentionally do
+# NOT point cppcheck at the full toolchain include tree (it would explode the
+# analysis time), and cppcheck degrades gracefully without them.
+missingIncludeSystem
+missingInclude
+
+# cppcheck emits this informational note when it decides not to expand a branch
+# due to configuration combinatorics; it is not a defect.
+checkersReport
+
+# Type-erased void* slots and reinterpret/static_cast round-trips are core to
+# the snapshot layout; cppcheck's C-style-cast and downcast heuristics fire on
+# deliberate, tested code paths.
+cstyleCast
+
+# Header-only templates: cppcheck occasionally cannot resolve a fully-templated
+# noexcept/const qualification and suggests a redundant change.
+functionConst
+functionStatic
+
+# The built-in test harness uses macro-expanded assertions that cppcheck reads
+# as "condition is always true/false" in isolated configurations.
+knownConditionTrueFalse:*/tests/*

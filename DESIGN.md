@@ -472,3 +472,183 @@ callback.
 Additionally validated (not required, developer checks): clean under
 `-fsanitize=address,undefined` on both standards, and race-free under
 `-fsanitize=thread` with 4 concurrent readers against a hot writer loop.
+
+
+---
+
+# P0/P1 hardening — design notes
+
+The following subsystems were added after the initial release (sanitizer-verified,
+fuzz-hardened providers/parsers, runtime introspection, and CI/static-analysis).
+
+## Metadata, introspection & callback exception policy (additive, cold-path only)
+
+- **ParamOptions<T>** (`update.hpp`) is a plain aggregate template struct
+  carrying `description`, `unit`, a `Validator<T>`, and pre-rendered
+  `min_str`/`max_str` bound strings with `has_min`/`has_max` flags. It has no
+  `Converter` dependency, so `update.hpp` stays project-dependency-free. A new
+  `declare(name, default, ParamOptions<T>)` overload and a matching
+  `Group::declare` overload are added; both funnel (together with the preserved
+  3-arg `declare(name, default, Validator<T>)`) into one private
+  `declare_impl`, so the write-locked declare body is not duplicated. Overload
+  resolution is unambiguous (`Validator<T>` = `std::function` vs
+  `ParamOptions<T>` = struct) and `{}` still binds the Validator overload, so
+  the existing 15 tests compile unchanged.
+
+- **range() / rangeOptions()** live in `traits/converter.hpp` (which now
+  includes `update.hpp`) because only there is `Converter<T>::to_string`
+  available to render the bound strings. `range<T>(lo,hi)` returns an inclusive
+  `[lo,hi]` `Validator<T>`; `rangeOptions<T>(lo,hi)` bundles it with the bound
+  strings into a `ParamOptions<T>`.
+
+- **Introspection** is fully type-erased: `ParamMeta` gains a `to_string`
+  thunk (analogous to the existing `from_string`/`equals` thunks) plus the
+  static metadata strings. `list()`, `snapshotValues()`, `contains()`, and
+  `valueOf()` each take `write_mtx_` and do exactly one snapshot read. Public
+  results are plain strings (`ParamView` is a struct of strings), so no template
+  leaks into the introspection API. Lock order `write_mtx_ -> current_mtx_`
+  matches `declare()`/`applyRaw()`, so no new inversion is introduced.
+
+- **Callback exception policy**: `detail::dispatch_node` gains a 4-arg form
+  taking a `const CallbackErrorHandler*`; the 2-arg form is kept as a
+  swallowing forwarder. The try/catch wraps ONLY `node->invoke`, leaving the
+  active-counter increment/decrement and `dispatch_thread` save/restore outside
+  the try so the drain barrier and reentrant-self-unsubscribe contract are
+  byte-for-byte preserved even when a callback throws. This is also a
+  robustness fix: previously a throwing subscriber could skip the
+  `--active`/notify epilogue and permanently hang a draining unsubscribe. The
+  registry copies its `cb_error_handler_` into a local once per `applyRaw`
+  (under a brief `write_mtx_`) and passes its address to every dispatch, so no
+  per-node lock is added. A throwing handler is contained by an inner
+  swallowing catch. The published snapshot and `ApplyResult` are computed before
+  dispatch, so a throwing callback cannot roll them back or stop siblings.
+
+- **HOT PATH: zero changes.** `current_snapshot()`, `Parameter<T>::get()`, and
+  the `Snapshot` slot layout are untouched; `Snapshot` gains no fields. All new
+  state lives in the write-locked `ParamMeta`/registry members and all new
+  methods take `write_mtx_`.
+
+## JSON parser: recursion-depth guard
+
+The from-scratch JSON parser (`adapters/json/detail/json_parser.hpp`) is a
+mutually-recursive descent parser and therefore an unbounded-stack DoS target
+on deeply nested input. Mitigation: a per-parse depth counter bounded by
+`max_depth_` (default `kDefaultMaxDepth = 200`). Each container entry
+(`parse_object` / `parse_array`) constructs an RAII `DepthGuard` that throws
+`ParseError` *before* descending when the current depth would exceed the limit,
+so the C++ call stack never actually grows past the bound; the guard decrements
+on scope exit (including during exception unwinding). The guard that throws does
+so before incrementing, keeping the counter consistent. This is a cold-path
+(config-load) change only and does not touch the lock-free hot read path. The
+limit is configurable via an additive `parse(text, max_depth)` overload and a
+new `Parser(text, max_depth)` constructor; the existing `parse(text)` and
+`Parser(text)` remain unchanged and backward-compatible. Accepted valid-JSON
+behavior is unchanged — only over-deep documents are newly rejected.
+
+## Bundled providers (Env / File / Layered)
+
+All three implement `IProvider` and mirror `InMemoryProvider`'s sink discipline: `mutable std::mutex mtx_`, `UpdateSink sink_`, `bool started_`; the sink is copied out under the lock and invoked OUTSIDE it, because `Registry::applyRaw` runs arbitrary subscriber callbacks and could re-enter the provider. They touch only the cold write path (`applyRaw`); the lock-free read path is untouched. All are portable (POSIX + Windows `#if defined(_WIN32)` branches, both compile everywhere) with zero external deps, and are marked `final` (leaf classes) so the `stop()`-in-destructor call is not a virtual-dispatch hazard.
+
+- **EnvProvider** is one-shot over an EXPLICIT key list (no `extern char **environ` scan) for determinism and portability. A header-local `env_detail::getenv_portable` wraps `std::getenv` (POSIX) / `_dupenv_s` (Windows). Mapping policy = `prefix + uppercase + '.'/'/'->dot_replacement`, overridable via a `std::function` mapper; `toupper` is called on an `unsigned char` cast to avoid UB. `full=false` by default (partial, does not reset unowned params); `full=true` resets unmentioned declared params to their defaults.
+
+- **FileProvider** injects a `FileParser` (formats out of core) defaulting to a lenient KEY=VALUE reader. Watching is opt-in via interruptible mtime polling (`condition_variable::wait_for` predicate on `stopping_`), so `stop()` is prompt. Portable mtime via `stat`/`st_mtim` (POSIX, ns) and `_stat64`/`st_mtime` (Windows, seconds). Thread-join discipline: `stop()`/dtor set `stopping_`, `notify_all()`, then `join()` OUTSIDE `mtx_` (the poll loop reacquires `mtx_`, so joining under it would deadlock); idempotent (`thread_.joinable()` guards the second call). Parse/IO errors route to an optional error callback and never kill the watcher. `full=true` by default (file is authoritative); `reload()` exposed for tests and SIGHUP.
+
+- **LayeredProvider** materializes each layer's last-known state (`std::map` per layer for deterministic sorted output) and, on any child update, folds low→high (higher index wins by later `std::map` assignment) into a single FULL merged snapshot. A full child update replaces that layer's map; a partial overwrites listed keys only — so a high-priority partial still overrides and a full that drops keys is reflected. The single `mtx_` serializes concurrent child updates so each emitted snapshot is self-consistent. Children are started/stopped OUTSIDE `mtx_` because Env/FileProvider push synchronously inside `start()` (re-entering `on_layer_update`, which relocks); per-layer sink lambdas capture `this`+index, safe because (a) children are fully stopped/joined before members destruct and (b) `on_layer_update` no-ops once `started_==false`. `add_layer` is cold-path only (throws `std::logic_error` after `start()`).
+
+
+## Fuzzing the cold-path parsers
+
+All byte-driven parsing in paramreg lives on cold paths (config load / `applyRaw`),
+never on the lock-free read path, and each such parser has a fuzz target in
+`fuzz/`: `fuzz_json` (the vendored JSON adapter parser + flatten walk),
+`fuzz_utf8` (`detail::utf8_decode` plus a decode→wstring→encode round-trip that
+must be byte-exact for well-formed input), `fuzz_chrono`
+(`Converter<std::chrono::duration>::from_string`, exercising both integral-rounding
+and floating-rep paths), and `fuzz_containers` (`parse_sequence`/`parse_map` and
+the container `Converter` specializations, which recurse into scalar converters).
+
+Design points:
+- **One source, two build modes.** Every `fuzz_*.cpp` defines the libFuzzer entry
+  `LLVMFuzzerTestOneInput`. `fuzz_common.hpp` supplies a standalone `main()`
+  (guarded by `#if !defined(PARAMREG_FUZZ_LIBFUZZER)`) that replays argv files or
+  stdin, so the exact same file compiles and runs under g++ for a CI smoke test
+  with no libFuzzer runtime. `fuzz/CMakeLists.txt` probes for a working
+  `-fsanitize=fuzzer` under Clang and picks the mode automatically.
+- **Only crashes are bugs.** Targets catch the parsers' declared exceptions
+  (`ConversionError`, JSON `ParseError`); a thrown-and-caught error on garbage
+  input is correct behaviour. Crashes, hangs, and sanitizer reports are findings.
+- **Gated + zero-dep.** The whole tree is behind `PARAMREG_BUILD_FUZZERS` (OFF)
+  and pulls in nothing external; the standalone driver uses only the stdlib.
+
+
+### Concurrency stress test (`tests/test_stress.cpp`)
+
+`test_stress` is the primary ThreadSanitizer payload. A single `Registry` is
+hammered by, concurrently:
+
+- 6 reader threads spinning on `Parameter<T>::get()` / `value()` across a family
+  of parameters (`gen.0..gen.3`, kept in lockstep by atomic batches) and several
+  independently-written scalars (`int`/`double`/`std::string`/`bool`);
+- 2 "gen" writer threads that publish the whole `gen.*` family in one atomic
+  `applyRaw` batch, so readers reading the family within a single snapshot must
+  observe a uniform value (a torn/partial batch would break the invariant);
+- 2 "free" writer threads doing partial patches plus occasional full snapshots
+  (`RawUpdate::full`), keeping every value inside a known-legal range so readers
+  can assert they never see a garbage/torn value;
+- 3 churn threads that repeatedly subscribe/unsubscribe per-parameter and
+  per-group callbacks and, critically, install a subscriber that **unsubscribes
+  itself from inside its own callback** (the reentrant-self-unsubscribe path in
+  `detail::SubscriptionList::remove` / `dispatch_node`, which skips the drain
+  barrier via same-thread detection).
+
+The workload is iteration-bounded (writers stop after a fixed count; readers and
+churn spin until signalled), so the run is deterministic-ish and completes in
+<~2s even under the C++20 `std::atomic<std::shared_ptr>` publication path. All
+assertions are interleaving-independent invariants (uniform atomic-batch reads,
+in-range values, monotone counters) plus a quiescent-state check after every
+thread joins, including a fresh subscribe/apply proving change-only dispatch
+still works and the same-value apply fires nothing after all churn subscriptions
+were torn down.
+
+Self-unsubscribe-under-writers hand-off contract: because `Subscription` is not
+safe for concurrent access to the same object, the self-unsub subscription is
+guarded by a `ready` flag (the callback no-ops until the creating thread has
+stored the returned token — closing the subscribe-publishes-before-store window)
+and a `claimed` CAS that makes teardown exclusive between the callback and the
+scope-exit path, so `unsubscribe()` is only ever called by one owner and never
+while holding a lock (its drain barrier cannot deadlock an in-flight callback,
+which loses the CAS and returns immediately).
+
+Verified clean on g++ 13.3 under `-fsanitize=thread` and
+`-fsanitize=address,undefined` in both `-std=c++17` and `-std=c++20`.
+
+## CI & static-analysis infrastructure
+
+The dev tree (never the public `paramreg::paramreg` interface) carries the
+sanitizer/coverage instrumentation. Two root-CMake knobs feed the dev-only
+`paramreg_dev_warnings` interface target:
+
+- `PARAMREG_SANITIZER` (`""` | `address` | `undefined` | `thread`) adds
+  `-fsanitize=<x> -fno-omit-frame-pointer -g` to both compile and link of every
+  dev target. `thread` is the mode under which `tests/test_stress.cpp`
+  (concurrent readers + `applyRaw` writers + subscribe/unsubscribe churn)
+  validates the lock-free hot read path against data races.
+- `PARAMREG_COVERAGE` (`OFF`) adds `--coverage -O0 -g` (compile + link).
+
+Because both live on the dev-only interface target, downstream consumers of
+`paramreg::paramreg` never inherit any of these flags.
+
+CI adds, alongside the existing build/lint matrix:
+
+- **sanitizers** — asan / ubsan / tsan jobs (clang, `RelWithDebInfo`), each
+  running the full ctest suite with `*SAN_OPTIONS` set to abort on first error.
+- **coverage** — gcov + lcov, uploaded to Codecov (token-less for the public
+  repo).
+- **cppcheck** — `--enable=warning,portability,performance --error-exitcode=1`
+  over `include/ providers/ adapters/`, with `.cppcheck-suppressions` scoping
+  out header-only false positives.
+- **include-what-you-use** — best-effort header hygiene (`continue-on-error`).
+- **msvc /analyze** — Windows code-analysis pass (`continue-on-error`).
+- **CodeQL** (`.github/workflows/codeql.yml`) — `security-and-quality` queries
+  for `cpp`, driven by a manual dev-tree build so every shipped header is
+  extracted.

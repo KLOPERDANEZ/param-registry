@@ -1,0 +1,67 @@
+# =============================================================================
+# CodeQL static analysis for the C/C++ (cpp) language.
+#
+# paramreg is header-only, so CodeQL needs a translation unit that actually
+# pulls the shipped headers in. We therefore drive a manual build of the DEV
+# tree (tests + examples + adapters + benchmarks) rather than relying on
+# autobuild — that guarantees every public header is compiled and extracted
+# into the CodeQL database. Warnings-as-errors is deliberately OFF here so a
+# style lint never masks a security query result.
+# =============================================================================
+name: CodeQL
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    # Weekly re-scan so newly published queries run against unchanged code.
+    - cron: '27 3 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: CodeQL analyze (cpp)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: cpp
+          # security-and-quality broadens coverage beyond the default suite.
+          queries: security-and-quality
+
+      # Manual build of the dev tree so every shipped header is compiled and
+      # picked up by the CodeQL C++ extractor. WERROR stays OFF on purpose.
+      - name: Configure + build (dev tree)
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DPARAMREG_BUILD_TESTS=ON \
+            -DPARAMREG_BUILD_EXAMPLES=ON \
+            -DPARAMREG_BUILD_ADAPTERS=ON \
+            -DPARAMREG_BUILD_BENCHMARKS=ON
+          cmake --build build --parallel
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:cpp"

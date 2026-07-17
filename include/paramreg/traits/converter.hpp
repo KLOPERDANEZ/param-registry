@@ -13,6 +13,7 @@
 
 #include "../detail/utf8.hpp"
 #include "../error.hpp"
+#include "../update.hpp"
 
 namespace paramreg {
 
@@ -235,6 +236,26 @@ struct Converter<T, std::enable_if_t<std::is_enum_v<T>>> {
 
     static bool equals(const T& a, const T& b) { return a == b; }
 };
+
+// Inclusive [lo,hi] range validator. Records nothing by itself; use
+// rangeOptions() to also capture bound strings into ParamOptions.
+template <class T>
+inline Validator<T> range(T lo, T hi) {
+    return [lo, hi](const T& v) { return !(v < lo) && !(v > hi); };
+}
+
+// Convenience: build a ParamOptions<T> whose validator is range(lo,hi) and
+// whose min_str/max_str/has_min/has_max are filled from Converter<T>::to_string.
+template <class T>
+inline ParamOptions<T> rangeOptions(T lo, T hi) {
+    ParamOptions<T> o;
+    o.validator = range<T>(lo, hi);
+    o.has_min = true;
+    o.has_max = true;
+    o.min_str = Converter<T>::to_string(lo);
+    o.max_str = Converter<T>::to_string(hi);
+    return o;
+}
 
 } // namespace paramreg
 
