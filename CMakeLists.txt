@@ -132,6 +132,10 @@ if(MSVC)
     target_compile_options(paramreg_dev_warnings INTERFACE
         /W4
         /permissive-
+        # Treat source AND execution charset as UTF-8 so wide/narrow string
+        # literals (e.g. L"wé中" in the tests) encode correctly; without this
+        # MSVC reads the UTF-8 sources in the system code page.
+        /utf-8
         $<$<BOOL:${PARAMREG_WERROR}>:/WX>)
     # Dev/test code uses std::getenv etc.; silence MSVC's non-standard "unsafe"
     # deprecation (C4996) for the dev targets only, never the public interface.

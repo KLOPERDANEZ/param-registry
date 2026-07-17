@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdio>
 #include <file/FileProvider.hpp>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <paramreg/paramreg.hpp>
@@ -19,16 +20,13 @@ using namespace paramreg;
 
 namespace {
 
-// A unique temp path per test, under the system temp dir.
+// A unique temp path per test, under the system temp dir. Uses
+// std::filesystem so it is correct on Windows (%TEMP%) as well as POSIX
+// (/tmp or $TMPDIR) — a hard-coded "/tmp" fallback does not exist on Windows.
 std::string temp_path(const char* tag) {
-    std::string dir;
-    if (const char* t = std::getenv("TMPDIR")) {
-        dir = t;
-    } else {
-        dir = "/tmp";
-    }
-    if (!dir.empty() && dir.back() == '/') dir.pop_back();
-    return dir + "/paramreg_file_test_" + tag + ".conf";
+    const std::filesystem::path dir = std::filesystem::temp_directory_path();
+    const std::filesystem::path file = dir / (std::string("paramreg_file_test_") + tag + ".conf");
+    return file.string();
 }
 
 void write_file(const std::string& path, const std::string& contents) {

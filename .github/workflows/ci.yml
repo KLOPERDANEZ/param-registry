@@ -62,17 +62,12 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   # ---------------------------------------------------------------------------
-  # Broad GCC compiler matrix down to the Ubuntu-18.04 floor (gcc-7).
-  #
-  # Old GCC is installed from the ubuntu-toolchain-r/test PPA on the ubuntu-22.04
-  # (jammy) runner, which carries gcc-7 .. gcc-13. gcc-14 is only packaged on the
-  # ubuntu-24.04 runner, so it gets its own image below.
-  #
-  # C++20 support: gcc-7/8 only implement the partial "-std=c++2a" and are not a
-  # realistic C++20 target, so they are pinned to C++17 (the C++20 rows are
-  # excluded). gcc-9 upward accept -std=c++20 (or c++2a) and paramreg's C++20-only
-  # code stays behind __cpp_lib_atomic_shared_ptr, so those rows compile fine even
-  # where the library feature is absent.
+  # Broad GCC compiler matrix (gcc-9 .. gcc-13). Installed from the
+  # ubuntu-toolchain-r/test PPA on the ubuntu-22.04 (jammy) runner; gcc-14 is on
+  # the ubuntu-24.04 runner in its own job below. gcc-9 is the oldest gcc
+  # installable on current GitHub runners (gcc-7/8 are no longer packaged).
+  # paramreg's only C++20-specific code stays behind __cpp_lib_atomic_shared_ptr,
+  # so the C++20 rows compile even where that library feature is absent.
   # ---------------------------------------------------------------------------
   gcc-matrix:
     name: gcc-${{ matrix.gcc }} c++${{ matrix.std }}
@@ -147,7 +142,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Broad Clang compiler matrix. clang-11 .. clang-15 come from the ubuntu-22.04
-  # archive; clang-16 .. clang-19 via the official llvm.org apt script on
+  # archive; clang-17 .. clang-19 via the official llvm.org apt script on
   # ubuntu-24.04. clang-11 is the oldest clang installable on current GitHub
   # runners without containers. libc++ is NOT used; every job builds against the
   # runner's libstdc++ (the supported "clang + libstdc++" combination).
@@ -188,14 +183,15 @@ jobs:
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
 
-  # clang-16 .. clang-19 via the official llvm.org installer on ubuntu-24.04.
+  # clang-17 .. clang-19 via the official llvm.org installer on ubuntu-24.04.
+  # (clang-16 is skipped: the llvm.sh apt path does not serve it on noble.)
   clang-new:
     name: clang-${{ matrix.clang }} c++${{ matrix.std }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        clang: [ 16, 17, 18, 19 ]
+        clang: [ 17, 18, 19 ]
         std: [ 17, 20 ]
     steps:
       - uses: actions/checkout@v4
@@ -563,13 +559,18 @@ jobs:
 
       - name: Capture coverage
         run: |
+          # lcov 2.x errors on the negative branch counts gcov emits for inlined
+          # system-header templates (libstdc++ shared_ptr); ignore those (plus the
+          # usual gcov/source/mismatch noise) since we drop /usr/* below anyway.
           lcov --directory build --capture --output-file coverage.info \
-            --rc lcov_branch_coverage=1 --ignore-errors mismatch,gcov,source
+            --rc lcov_branch_coverage=1 \
+            --ignore-errors mismatch,gcov,source,negative,unused,empty,inconsistent,range
           # Keep only our first-party headers; drop system + test-harness noise.
           lcov --remove coverage.info \
             '/usr/*' '*/tests/*' '*/examples/*' '*/benchmarks/*' \
             --output-file coverage.info \
-            --rc lcov_branch_coverage=1 --ignore-errors unused
+            --rc lcov_branch_coverage=1 \
+            --ignore-errors unused,empty,negative,inconsistent
           lcov --list coverage.info
 
       - name: Upload to Codecov
